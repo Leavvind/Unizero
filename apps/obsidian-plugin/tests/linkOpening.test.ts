@@ -3,7 +3,7 @@ import { TFile } from "obsidian";
 import { shell } from "electron";
 import { readFile } from "fs/promises";
 import type UnizeroPlugin from "../src/main";
-import { openLinkTarget, openZoteroCanvas } from "../src/linkOpening";
+import { openLinkTarget, openZoteroSource } from "../src/linkOpening";
 import { parseLinkTargetForNavigation } from "../src/linkTarget";
 
 const notices = vi.hoisted(() => vi.fn());
@@ -78,7 +78,7 @@ describe("opening a Zotero Canvas from Uniconnection", () => {
   it("asks the bridge for the Canvas file and selects the card", async () => {
     const f = canvasFixture([{ key: "OTHER", kind: "canvas", path: "/elsewhere.canvas" },
       { key: "EKQC4CPK", kind: "canvas", path: "/Zotero/storage/EKQC4CPK/paper.canvas" }]);
-    await openZoteroCanvas(f.plugin, params);
+    await openZoteroSource(f.plugin, params);
     expect(f.bridge.artifacts).toHaveBeenCalledWith({ libraryID: 1, itemKey: "PAPER" });
     expect(f.getAbstractFileByPath).toHaveBeenCalledWith("file:/Zotero/storage/EKQC4CPK/paper.canvas");
     expect(f.openOccurrence).toHaveBeenCalledWith(expect.objectContaining({ file: f.file, nodeId: "5b2c421ea3b7b8af" }));
@@ -88,22 +88,58 @@ describe("opening a Zotero Canvas from Uniconnection", () => {
   it("falls back to the system handler without outside files, naming the card", async () => {
     const f = canvasFixture([{ key: "EKQC4CPK", kind: "canvas", path: "/Zotero/storage/EKQC4CPK/paper.canvas" }], false);
     vi.mocked(shell.openPath).mockResolvedValue("");
-    await openZoteroCanvas(f.plugin, params);
+    await openZoteroSource(f.plugin, params);
     expect(shell.openPath).toHaveBeenCalledWith("/Zotero/storage/EKQC4CPK/paper.canvas");
     expect(notices).toHaveBeenCalledWith("UniZero: opened the original Canvas; select card 5b2c421ea3b7b8af.");
   });
 
   it("refuses an attachment that is not that paper's Canvas, or has no file here", async () => {
-    await expect(openZoteroCanvas(canvasFixture([{ key: "EKQC4CPK", kind: "raw", path: "/x.md" }]).plugin, params))
+    await expect(openZoteroSource(canvasFixture([{ key: "EKQC4CPK", kind: "raw", path: "/x.md" }]).plugin, params))
       .rejects.toThrow("no longer attached");
-    await expect(openZoteroCanvas(canvasFixture([{ key: "EKQC4CPK", kind: "canvas" }]).plugin, params))
+    await expect(openZoteroSource(canvasFixture([{ key: "EKQC4CPK", kind: "canvas" }]).plugin, params))
       .rejects.toThrow("not on this computer");
   });
 
   it.each([{ ...params, libraryID: "0" }, { ...params, itemKey: "../x" }, { ...params, canvas: "" }])(
     "rejects malformed identities without asking the bridge", async (bad) => {
       const f = canvasFixture([]);
-      await expect(openZoteroCanvas(f.plugin, bad)).rejects.toThrow("Invalid Canvas link");
+      await expect(openZoteroSource(f.plugin, bad)).rejects.toThrow("Invalid Canvas link");
       expect(f.bridge.artifacts).not.toHaveBeenCalled();
     });
+});
+
+describe("opening a Zotero Raw from Uniconnection", () => {
+  function rawFixture(artifacts: Array<{ key: string; kind: string; path?: string }>) {
+    const file = Object.assign(new TFile(), { path: "file:/Zotero/storage/RAWKEY/paper.md", extension: "md" });
+    const openFile = vi.fn();
+    const bridge = { artifacts: vi.fn(async () => ({ libraryID: 1, itemKey: "PAPER", pdfs: [], artifacts })) };
+    const getAbstractFileByPath = vi.fn(() => file);
+    const plugin = { bridge, app: { vault: { getAbstractFileByPath }, workspace: { getLeaf: vi.fn(() => ({ openFile })) } } } as unknown as UnizeroPlugin;
+    return { plugin, bridge, file, openFile, getAbstractFileByPath };
+  }
+  const params = { libraryID: "1", itemKey: "PAPER", raw: "RAWKEY", line: "12" };
+
+  it("asks the bridge for the Raw file and opens it at the line", async () => {
+    const f = rawFixture([{ key: "RAWKEY", kind: "canvas", path: "/elsewhere.canvas" },
+      { key: "RAWKEY", kind: "raw", path: "/Zotero/storage/RAWKEY/paper.md" }]);
+    await openZoteroSource(f.plugin, params);
+    expect(f.bridge.artifacts).toHaveBeenCalledWith({ libraryID: 1, itemKey: "PAPER" });
+    expect(f.getAbstractFileByPath).toHaveBeenCalledWith("file:/Zotero/storage/RAWKEY/paper.md");
+    expect(f.openFile).toHaveBeenCalledWith(f.file, { eState: { line: 12 } });
+    expect(shell.openPath).not.toHaveBeenCalled();
+  });
+
+  it("opens at the top without a usable line", async () => {
+    const f = rawFixture([{ key: "RAWKEY", kind: "raw", path: "/Zotero/storage/RAWKEY/paper.md" }]);
+    await openZoteroSource(f.plugin, { ...params, line: "-1" });
+    expect(f.openFile).toHaveBeenCalledWith(f.file, undefined);
+  });
+
+  it("refuses an attachment that is not that paper's Raw, and malformed keys", async () => {
+    await expect(openZoteroSource(rawFixture([{ key: "RAWKEY", kind: "canvas", path: "/x.canvas" }]).plugin, params))
+      .rejects.toThrow("That Raw is no longer attached");
+    const f = rawFixture([]);
+    await expect(openZoteroSource(f.plugin, { ...params, raw: "" })).rejects.toThrow("Invalid Raw link");
+    expect(f.bridge.artifacts).not.toHaveBeenCalled();
+  });
 });

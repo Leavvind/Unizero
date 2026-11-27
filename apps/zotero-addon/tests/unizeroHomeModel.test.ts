@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   columnRows,
   homeColumns,
-  obsidianCanvasURL,
+  obsidianSourceURL,
   obsidianNoteURL,
   paperCredit,
   searchTokens,
@@ -164,10 +164,13 @@ describe("obsidian:// URLs", () => {
     expect(obsidianNoteURL(note, 0, "abc")).toMatch(/&line=0&node=abc$/);
   });
 
-  it("open a Zotero Canvas by its paper and attachment key, never its path", () => {
-    expect(obsidianCanvasURL({ libraryID: 1, itemKey: "ABCD1234", attachmentKey: "EKQC4CPK" }, "5b2c421ea3b7b8af", "My Vault"))
+  it("open a Zotero Canvas or Raw by its paper and attachment key, never its path", () => {
+    expect(obsidianSourceURL({ libraryID: 1, itemKey: "ABCD1234", attachmentKey: "EKQC4CPK", purpose: "canvas" },
+      { line: 3, nodeId: "5b2c421ea3b7b8af" }, "My Vault"))
       .toBe("obsidian://unizero?vault=My%20Vault&libraryID=1&itemKey=ABCD1234&canvas=EKQC4CPK&node=5b2c421ea3b7b8af");
-    expect(obsidianCanvasURL({ libraryID: 2, itemKey: "K", attachmentKey: "C" }))
+    expect(obsidianSourceURL({ libraryID: 2, itemKey: "K", attachmentKey: "C", purpose: "canvas" }))
       .toBe("obsidian://unizero?libraryID=2&itemKey=K&canvas=C");
+    expect(obsidianSourceURL({ libraryID: 1, itemKey: "K", attachmentKey: "R", purpose: "raw" }, { line: 0, nodeId: "x" }, "V"))
+      .toBe("obsidian://unizero?vault=V&libraryID=1&itemKey=K&raw=R&line=0");
   });
 });

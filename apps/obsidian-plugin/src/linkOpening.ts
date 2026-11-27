@@ -49,22 +49,29 @@ async function openExternalCanvas(plugin: UnizeroPlugin, path: string, nodeId?: 
 const ZOTERO_KEY = /^[A-Za-z0-9]+$/;
 
 /**
- * `obsidian://unizero?libraryID=…&itemKey=…&canvas=…&node=…`, from Zotero's Uniconnection:
- * a paper's Zotero Canvas at the card holding a mention. The URL names the Canvas only by
- * its Zotero identity; its file comes from the bridge's artifact list, which answers
- * only for a Canvas still attached to that paper.
+ * `obsidian://unizero?libraryID=…&itemKey=…&canvas=…&node=…` or `…&raw=…&line=…`, from
+ * Zotero's Uniconnection: a paper's Zotero Canvas at the card, or its Raw at the line,
+ * holding a mention. The URL names the file only by its Zotero identity; its path comes
+ * from the bridge's artifact list, which answers only for a Raw or Canvas still
+ * attached to that paper.
  */
-export async function openZoteroCanvas(plugin: UnizeroPlugin, params: Record<string, string | undefined>): Promise<void> {
-  const libraryID = Number(params.libraryID), itemKey = params.itemKey || "", key = params.canvas || "";
+export async function openZoteroSource(plugin: UnizeroPlugin, params: Record<string, string | undefined>): Promise<void> {
+  const kind = params.canvas !== undefined ? "canvas" : "raw";
+  const name = kind === "canvas" ? "Canvas" : "Raw";
+  const libraryID = Number(params.libraryID), itemKey = params.itemKey || "", key = params[kind] || "";
   if (!/^[1-9]\d*$/.test(params.libraryID || "") || !Number.isSafeInteger(libraryID)
     || !ZOTERO_KEY.test(itemKey) || !ZOTERO_KEY.test(key)) {
-    throw new Error("Invalid Canvas link from Zotero.");
+    throw new Error(`Invalid ${name} link from Zotero.`);
   }
   const files = await plugin.bridge.artifacts({ libraryID, itemKey });
-  const canvas = files.artifacts.find((artifact) => artifact.kind === "canvas" && artifact.key === key);
-  if (!canvas) { throw new Error("That Canvas is no longer attached to the paper in Zotero."); }
-  if (!canvas.path) { throw new Error("That Canvas's file is not on this computer; let Zotero sync finish."); }
-  await openExternalCanvas(plugin, canvas.path, params.node || undefined);
+  const source = files.artifacts.find((artifact) => artifact.kind === kind && artifact.key === key);
+  if (!source) { throw new Error(`That ${name} is no longer attached to the paper in Zotero.`); }
+  if (!source.path) { throw new Error(`That ${name}'s file is not on this computer; let Zotero sync finish.`); }
+  if (kind === "canvas") {
+    await openExternalCanvas(plugin, source.path, params.node || undefined);
+    return;
+  }
+  await openExternalMarkdown(plugin, source.path, undefined, /^\d+$/.test(params.line || "") ? Number(params.line) : undefined);
 }
 
 export async function openLinkTarget(plugin: UnizeroPlugin, target: LinkTarget): Promise<void> {

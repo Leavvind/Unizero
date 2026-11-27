@@ -30,7 +30,7 @@ used by Obsidian and the MCP server, and the client for the local paper runtime.
   for its page: References, Citations, and a folded **Bibliography** of provider
   References / Citations and the library Relation list (cache only until **Fetch**).
   A mention's **Canvas** button opens the Canvas in Obsidian with that card selected;
-  **Raw** opens the file without focusing the line.
+  **Raw** opens the Raw in Obsidian at the mention's line.
 - Durable Paper catalog (`src/projects/`): [Paper catalog](../../docs/ARCHITECTURE.md#paper-catalog).
 
 **Conversion and annotations**

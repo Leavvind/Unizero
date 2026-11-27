@@ -36,7 +36,7 @@ import { uniqueTimestampUID, VaultIdentity } from "./vaultIdentity";
 import { ExternalIndex, localFileIO } from "./externalIndex";
 import type { SourceDocument } from "./linkIndex";
 import { parseLinkTargetForNavigation, serializeLinkTarget, markdownLink, type LinkTarget, validIdentity } from "./linkTarget";
-import { openLinkTarget, openVaultLocation, openZoteroCanvas } from "./linkOpening";
+import { openLinkTarget, openVaultLocation, openZoteroSource } from "./linkOpening";
 import { BACKLINKS_VIEW_TYPE, BacklinksView } from "./backlinksView";
 import { OUTGOING_LINKS_VIEW_TYPE, OutgoingLinksView } from "./outgoingLinksView";
 import { chooseLinkLocation } from "./linkPicker";
@@ -216,9 +216,10 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
         void openVaultLocation(this, params).catch((error) => this.reportError(error));
         return;
       }
-      // Zotero's Uniconnection opening a paper's Canvas at the card holding a mention.
-      if (params.canvas !== undefined) {
-        void openZoteroCanvas(this, params).catch((error) => this.reportError(error));
+      // Zotero's Uniconnection opening a paper's Canvas at the card, or its Raw at the
+      // line, holding a mention.
+      if (params.canvas !== undefined || params.raw !== undefined) {
+        void openZoteroSource(this, params).catch((error) => this.reportError(error));
         return;
       }
       const target = parseLinkTargetForNavigation(params.target || "");

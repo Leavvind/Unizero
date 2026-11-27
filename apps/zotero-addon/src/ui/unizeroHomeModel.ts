@@ -139,18 +139,21 @@ export function obsidianNoteURL(note: HomeNote, line?: number, nodeId?: string):
 }
 
 /**
- * `obsidian://unizero?…` opening a paper's Zotero Canvas in Obsidian, at a card when
- * `nodeId` is given. It names the Canvas by its Zotero identity only (the paper and the
- * attachment key); the plugin asks the bridge for the file, as it does for every Zotero
+ * `obsidian://unizero?…` opening a paper's Zotero Canvas in Obsidian at a card, or its
+ * Raw at a line. It names the file by its Zotero identity only (the paper and the
+ * attachment key); the plugin asks the bridge for the path, as it does for every Zotero
  * file. `vault` picks the Obsidian Vault that runs the plugin, when one has reported in.
  */
-export function obsidianCanvasURL(
-  ref: { libraryID: number; itemKey: string; attachmentKey: string },
-  nodeId?: string,
+export function obsidianSourceURL(
+  ref: { libraryID: number; itemKey: string; attachmentKey: string; purpose: "raw" | "canvas" },
+  position: { line?: number; nodeId?: string } = {},
   vaultName?: string,
 ): string {
+  const at: Array<[string, string | undefined]> = ref.purpose === "canvas"
+    ? [["node", position.nodeId || undefined]]
+    : [["line", position.line === undefined ? undefined : String(position.line)]];
   return obsidianURL([["vault", vaultName], ["libraryID", String(ref.libraryID)], ["itemKey", ref.itemKey],
-    ["canvas", ref.attachmentKey], ["node", nodeId || undefined]]);
+    [ref.purpose, ref.attachmentKey], ...at]);
 }
 
 function itemKeyOf(scopedKey: string): string {

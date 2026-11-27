@@ -81,7 +81,7 @@
 - **退役旧表面**：条目面板的 UniConnection sidebar 与独立的 `UniConnection full` 窗口已退役（原用于与 PDF 并排拖放摘句，写入移至 Obsidian 后不再需要）。
 - **总览双栏与活动信号**：左栏（References）按最近活动列出正在处理的论文及其提及的对端；右栏（Citations）列出被提及的论文及提及方。活动时间只取两类本地信号：所在 Raw / Canvas 文件的修改时间（文件无段落级时间）与附件批注最新 `dateAdded`（单条按库聚合 SQL 查询，不逐条加载批注条目）；不再计入普通笔记编辑与 References 载入。
 - **单标签内论文页**：双击论文标题或点击相关论文在同一标签页内进入专属页，**Back** 逐级返回直至总览（切换文库或分类回到总览），不为每篇论文新开 Zotero 标签以免放大会话恢复问题。
-  - **References / Citations**：展示单元原文、PDF 按钮与 Raw / Canvas 按钮。Raw 按钮调用 `viewAttachment` 打开该附件，**不能**定位到行；Canvas 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&canvas=<附件键>&node=<卡片 ID>`，只带 Zotero 标识，插件经 `/artifacts` 取得文件、以 `file:` 外部文件打开并选中卡片（`vault` 取最近推送快照的 Vault，缺省时由 Obsidian 选择）。
+  - **References / Citations**：展示单元原文、PDF 按钮与 Raw / Canvas 按钮。Canvas 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&canvas=<附件键>&node=<卡片 ID>`，Raw 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&raw=<附件键>&line=<单元起始行，0 起>`，都只带 Zotero 标识，插件经 `/artifacts` 取得文件（须为该论文的 `canvas` / `raw` 附件），以 `file:` 外部文件打开并选中卡片或跳到该行（`vault` 取最近推送快照的 Vault，缺省时由 Obsidian 选择）。
   - **Bibliography（折叠区）**：收纳数据源 References / Citations 与库内 Relation（`coupledWith`），展开只读缓存，显式点击 **Fetch** 才请求数据源。
 - **Vault 笔记**：总览右栏与论文页 Citations 同时列出提及该论文的 Vault 笔记（§3 第 4 条），徽标 `✎` 单独计数，论文页另设 “Vault 笔记” 小节；只显示笔记名、所在 Vault 与文件夹及提及次数，不展开单元原文；点击即在 Obsidian 中打开到首处提及的行或卡片。收到新快照时，已打开的标签页自动重载。
 

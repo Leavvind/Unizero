@@ -9,8 +9,8 @@
  * mention written in the paper's Raw or Canvas, an annotation made), each with the
  * papers it mentions. Right, Citations: each mentioned paper, with who mentions it.
  * A partner opens to its mentions: the paragraph's text, a PDF button for each
- * `zotero://open-pdf` link in that paragraph, and the Raw or Canvas holding it. A
- * Canvas opens in Obsidian at the card holding the mention (`obsidian://unizero`).
+ * `zotero://open-pdf` link in that paragraph, and the Raw or Canvas holding it, which
+ * opens in Obsidian at the line or card holding the mention (`obsidian://unizero`).
  * Selecting a paper highlights its partners in the other column; double-clicking it
  * opens its own page in this tab.
  *
@@ -55,7 +55,7 @@ import { pdfAnchorPage } from "@unizero/links";
 import {
   columnRows,
   homeColumns,
-  obsidianCanvasURL,
+  obsidianSourceURL,
   obsidianNoteURL,
   paperCredit,
   shortAuthors,
@@ -988,14 +988,12 @@ export class UnizeroHome {
     });
     // Vault notes are drawn by noteElement, without their passages.
     if (mention.purpose === "vault") { return element; }
-    const { attachmentKey } = mention;
-    if (mention.purpose === "canvas") {
-      buttons.append(this.button(doc, "Canvas", t("open-mention-canvas-hint", "Open the Canvas in Obsidian at the card holding this mention"),
-        () => { this.openCanvas(view, citing, attachmentKey, mention.nodeId); }, "canvas"));
-    } else {
-      buttons.append(this.button(doc, "Raw", t("open-mention-raw-hint", "Open the Raw holding this mention (line { $line })", { line: mention.line + 1 }),
-        () => { void this.openSource(view, citing, attachmentKey); }, "raw"));
-    }
+    const { attachmentKey, purpose } = mention;
+    const hint = purpose === "canvas"
+      ? t("open-mention-canvas-hint", "Open the Canvas in Obsidian at the card holding this mention")
+      : t("open-mention-raw-hint", "Open the Raw in Obsidian at the line holding this mention (line { $line })", { line: mention.line + 1 });
+    buttons.append(this.button(doc, purpose === "canvas" ? "Canvas" : "Raw", hint,
+      () => { this.openSource(view, citing, { attachmentKey, purpose }, { line: mention.line, nodeId: mention.nodeId }); }, purpose));
     element.append(buttons);
     return element;
   }
@@ -1077,21 +1075,6 @@ export class UnizeroHome {
     }
   }
 
-  /** The Raw or Canvas attachment of `citing` that holds a mention. */
-  private async openSource(view: HomeView, citing: string, attachmentKey: string): Promise<void> {
-    const libraryID = Number(citing.slice(0, citing.indexOf(":")));
-    const attachment = Zotero.Items.getByLibraryAndKey(libraryID, attachmentKey) as Zotero.Item | false;
-    if (!attachment || attachment.deleted) {
-      this.notice(view, t("source-missing", "That note is no longer in the library."));
-      return;
-    }
-    try {
-      await (view.win as any).ZoteroPane.viewAttachment(attachment.id);
-    } catch (error) {
-      this.failed(view, "note", error);
-    }
-  }
-
   /** A Vault note in Obsidian, at the mention when one is given. */
   private openNote(view: HomeView, note: HomeNote, line?: number, nodeId?: string): void {
     try {
@@ -1102,20 +1085,25 @@ export class UnizeroHome {
   }
 
   /**
-   * A paper's Zotero Canvas in Obsidian, at the card holding a mention. Obsidian, not
-   * Zotero's file handler, so the card can be selected; the plugin finds the file
-   * through the bridge. The Vault to open it in is the one that reported last.
+   * A paper's Zotero Raw or Canvas in Obsidian, at the line or card holding a mention.
+   * Obsidian, not Zotero's file handler, so the mention can be shown; the plugin finds
+   * the file through the bridge. The Vault to open it in is the one that reported last.
    */
-  private openCanvas(view: HomeView, citing: string, attachmentKey: string, nodeId?: string): void {
+  private openSource(
+    view: HomeView,
+    citing: string,
+    source: { attachmentKey: string; purpose: "raw" | "canvas" },
+    position: { line?: number; nodeId?: string },
+  ): void {
     const separator = citing.indexOf(":");
     const vault = vaultMentions.index.snapshots().reduce<{ vaultName: string; receivedAt: number } | undefined>(
       (best, snapshot) => !best || snapshot.receivedAt > best.receivedAt ? snapshot : best, undefined);
     try {
-      launchObsidianURL(obsidianCanvasURL({
-        libraryID: Number(citing.slice(0, separator)), itemKey: citing.slice(separator + 1), attachmentKey,
-      }, nodeId, vault?.vaultName));
+      launchObsidianURL(obsidianSourceURL({
+        libraryID: Number(citing.slice(0, separator)), itemKey: citing.slice(separator + 1), ...source,
+      }, position, vault?.vaultName));
     } catch (error) {
-      this.failed(view, "canvas", error);
+      this.failed(view, source.purpose, error);
     }
   }
 

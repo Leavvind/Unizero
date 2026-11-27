@@ -214,9 +214,10 @@ Exact add-on paths: [Stored state](../apps/zotero-addon/README.md#stored-state).
   the Vault notes from the plugin's snapshots (`src/zotero/vaultMentionStore.ts`, which
   reloads open tabs when one arrives) by name only; clicking one opens the note at its
   first mention through `obsidian://unizero?vault=…&vaultID=…&file=…&line=…&node=…`. A
-  mention's Canvas button opens the paper's Zotero Canvas at the card through
-  `obsidian://unizero?libraryID=…&itemKey=…&canvas=…&node=…`, which carries only Zotero
-  identity; the plugin finds the file through `/artifacts`. Because Zotero aborts
+  mention's Canvas or Raw button opens the paper's Zotero Canvas at the card, or its Raw
+  at the line, through `obsidian://unizero?libraryID=…&itemKey=…&canvas=…&node=…` or
+  `…&raw=…&line=…`, which carry only Zotero identity; the plugin finds the file through
+  `/artifacts`. Because Zotero aborts
   startup tab restoration on an unregistered tab type, each window's
   `Zotero_Tabs.getState` is wrapped to omit the tab from saved sessions, and all wrappers,
   hooks, toolbar buttons, menu entries and tabs are cleaned up on window unload and
