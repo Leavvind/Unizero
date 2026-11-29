@@ -19,8 +19,11 @@ export async function openPdfAnchor(url: string): Promise<boolean> {
   const annotation = anchor.annotationKey
     ? Zotero.Items.getByLibraryAndKey(libraryID, anchor.annotationKey) as Zotero.Item | false
     : false;
-  // `page` is pageIndex + 1, as Zotero writes it; a deleted annotation falls back to it.
-  const location = annotation && !annotation.deleted
+  // `page` is pageIndex + 1, as Zotero writes it. An annotation that is deleted, or
+  // belongs to another PDF, falls back to it.
+  const onThisPdf = annotation && !annotation.deleted && annotation.isAnnotation()
+    && annotation.parentItemID === attachment.id;
+  const location = onThisPdf
     ? { annotationID: anchor.annotationKey }
     : anchor.page !== undefined ? { pageIndex: anchor.page - 1 } : undefined;
   await Zotero.Reader.open(attachment.id, location as any);

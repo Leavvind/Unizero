@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LinkIndex, type SourceDocument } from "../src/linkIndex";
 import type { UnizeroBridge, VaultMentionSnapshot } from "../src/bridge";
-import { BRIDGE_API } from "../src/bridge";
+import { BRIDGE_API, BridgeError } from "../src/bridge";
+import { VAULT_MENTION_LIMITS } from "@unizero/links";
 import { snapshotReady, vaultMentionEntries, VaultMentionSync } from "../src/vaultMentionSync";
 
 const pdf = "zotero://open-pdf/library/items/PDFA0001?page=3&annotation=ANNO0001";
@@ -38,6 +39,17 @@ describe("Vault mention snapshot", () => {
     expect(entries[0]).not.toHaveProperty("time");
   });
 
+  it("fits the add-on's limits: odd notes left out, long text cut", () => {
+    const links = new LinkIndex();
+    const long = "x".repeat(VAULT_MENTION_LIMITS.label + 1);
+    links.replace(vault(`${long}.md`), "[B](unizero://paper/1/BKEY0001)");
+    links.replace({ ...vault("Long.md"), title: long }, `${"word ".repeat(1_000)}[B](unizero://paper/1/BKEY0001)`);
+    const entries = vaultMentionEntries(links.records.values(), () => undefined);
+    expect(entries.map((entry) => entry.path)).toEqual(["Long.md"]);
+    expect(entries[0].title.length).toBe(VAULT_MENTION_LIMITS.label);
+    expect(entries[0].text.length).toBeLessThanOrEqual(VAULT_MENTION_LIMITS.text);
+  });
+
   it("is sent only once the Vault index has finished a pass", () => {
     expect(["unbuilt", "updating", "complete", "partial"].map((state) => snapshotReady(state as never))).toEqual([false, false, true, true]);
   });
@@ -53,13 +65,15 @@ describe("Vault mention sync", () => {
     vi.unstubAllGlobals();
   });
 
-  function setup(capabilities = ["vault-mentions"]) {
+  function setup(capabilities = ["vault-mentions"], refuse = false) {
     const links = index();
     const sent: VaultMentionSnapshot[] = [];
     let vaultID = "vault-1", enabled = true, vaultName = "Notes";
     const bridge = {
       ping: vi.fn(async () => ({ product: "unizero", addonVersion: "x", api: BRIDGE_API, capabilities, ready: true })),
-      vaultMentions: vi.fn(async (snapshot: VaultMentionSnapshot) => { sent.push(snapshot); return { vaultID: snapshot.vaultID, mentions: snapshot.mentions.length }; }),
+      vaultMentions: vi.fn(async (snapshot: VaultMentionSnapshot) => {
+        if (refuse) { throw new BridgeError(400, "mentions[0].path is too long"); }
+        sent.push(snapshot); return { vaultID: snapshot.vaultID, mentions: snapshot.mentions.length }; }),
     } as unknown as UnizeroBridge;
     const sync = new VaultMentionSync({
       bridge, endpoint: () => "http://127.0.0.1:23119", enabled: () => enabled,
@@ -124,6 +138,20 @@ describe("Vault mention sync", () => {
     sync.schedule();
     await vi.runOnlyPendingTimersAsync();
     expect(sent.map((each) => each.vaultName)).toEqual(["Notes", "Renamed"]);
+    sync.stop();
+  });
+
+  it("does not resend a snapshot Zotero refused until it changes", async () => {
+    const { links, sync, bridge } = setup(["vault-mentions"], true);
+    links.vaultState = "complete";
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    sync.start();
+    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(bridge.vaultMentions).toHaveBeenCalledTimes(1);
+    links.replace(vault("New.md"), "[D](unizero://paper/1/DKEY0001)");
+    await vi.runOnlyPendingTimersAsync();
+    expect(bridge.vaultMentions).toHaveBeenCalledTimes(2);
     sync.stop();
   });
 

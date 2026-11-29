@@ -111,6 +111,13 @@ describe("evidence units", () => {
 
   it("treats invalid Canvas JSON as a failed read", () => {
     expect(() => scanCanvasLinks("{")).toThrow();
+    expect(() => scanCanvasLinks('{"nodes":[')).toThrow();
+  });
+
+  it("skips a Canvas with no link quickly, but still finds an escaped one", () => {
+    expect(scanCanvasLinks(JSON.stringify({ nodes: [{ id: "a", type: "text", text: "plain" }] }))).toEqual([]);
+    const escaped = '{"nodes":[{"id":"a","type":"text","text":"[B](\\u0075nizero://paper/1/BKEY0001)"}]}';
+    expect(scanCanvasLinks(escaped).map((link) => link.nodeId)).toEqual(["a"]);
   });
 });
 

@@ -328,29 +328,33 @@ export class VaultIndex {
     // Canvas navigation if applicable
     if (occurrence.file.extension === "canvas" && occurrence.nodeId) {
       try {
+        type Lookup = Map<string, unknown> | { get?: (id: string) => unknown } | undefined;
         const view = leaf.view as unknown as {
           canvas?: {
-            nodes?: Map<string, unknown> | { get: (id: string) => unknown };
+            nodes?: Lookup;
+            edges?: Lookup;
             selectOnly?: (node: unknown) => void;
             zoomToSelection?: () => void;
             panToNode?: (node: unknown) => void;
           };
         };
+        const find = (items: Lookup, id: string): unknown =>
+          items instanceof Map ? items.get(id) : items?.get?.(id);
         // The Canvas reads its file after openFile resolves, so its cards may not
-        // exist yet: wait for the card for up to a second (Obsidian internals).
+        // exist yet: wait for the card for up to a second (Obsidian internals). A
+        // link written in a connection's label carries the connection's ID.
         const nodeId = occurrence.nodeId;
         let node: unknown;
         for (let attempt = 0; attempt < 20 && !this.disposed && leaf.view === view; attempt += 1) {
-          const nodes = view.canvas?.nodes;
-          node = nodes instanceof Map ? nodes.get(nodeId) : (nodes as { get?: (id: string) => unknown } | undefined)?.get?.(nodeId);
+          node = find(view.canvas?.nodes, nodeId) ?? find(view.canvas?.edges, nodeId);
           if (node) { break; }
           await new Promise((resolve) => window.setTimeout(resolve, 50));
         }
         if (node && !this.disposed && leaf.view === view) {
           view.canvas?.selectOnly?.(node);
           view.canvas?.zoomToSelection?.();
-        } else if (!node) {
-          new Notice(`UniZero: opened the Canvas; card ${nodeId} is not in it any more.`);
+        } else if (!node && !this.disposed && leaf.view === view) {
+          new Notice(`UniZero: opened the Canvas; card or connection ${nodeId} is not in it any more.`);
         }
       } catch (error) {
         console.debug("UniZero: canvas navigation fallback", error);

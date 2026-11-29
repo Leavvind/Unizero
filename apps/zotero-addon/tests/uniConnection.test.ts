@@ -16,6 +16,7 @@ vi.mock("../src/modules/itemIdentifiers", () => ({
 
 import {
   fakeItem,
+  refCacheFor,
   makeConnection,
   sampleLibrary,
   scoped,
@@ -143,5 +144,30 @@ describe("UniConnection multi-library isolation", () => {
     expect(keys(await uc.relationsOf(B))).toEqual(["1:A"]);
     // G (lib 2) shares B's DOI but resolves against its own index: cited by F only.
     expect(keys(await uc.relationsOf(G))).toEqual(["2:F"]);
+  });
+});
+
+describe("UniConnection build vs. item events", () => {
+  it("keeps an item re-indexed during the build over the build's older shard read", async () => {
+    const { uc, cache, A, B, C } = sampleLibrary();
+    const original = cache.readRecordDirect.bind(cache);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let readsOfA = 0;
+    cache.readRecordDirect = async (item: any, key: string) => {
+      const record = await original(item, key);
+      // The build's read of A sees the old shard, then stalls until A has changed.
+      if (item === A && readsOfA++ === 0) { await gate; }
+      return record;
+    };
+    const building = uc.build(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A is saved with new References (now citing only C), and the event re-indexes it.
+    cache.records.set(scoped(A), refCacheFor(A, ["doi:10/c"]));
+    await uc.ingestItem(A, false);
+    release();
+    await building;
+    expect(keys(await uc.relationsOf(B))).toEqual(["1:D"]);
+    expect(keys(await uc.relationsOf(C))).toEqual(["1:A", "1:B"]);
   });
 });

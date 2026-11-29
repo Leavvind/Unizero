@@ -11,7 +11,7 @@
  * the paper they point at, never as anyone's References.
  */
 
-import { PDF_ANCHOR, type PaperRef } from "@unizero/links";
+import { PDF_ANCHOR, VAULT_MENTION_LIMITS, type PaperRef } from "@unizero/links";
 
 /** One Vault note, as the plugin names it. The path is a label and an address for Obsidian only. */
 export interface VaultNote {
@@ -46,16 +46,24 @@ export interface VaultSnapshot {
   mentions: VaultMention[];
 }
 
+/** A Vault whose plugin last reported in, with or without mentions. */
+export interface VaultReporter {
+  vaultID: string;
+  vaultName: string;
+  receivedAt: number;
+}
+
 /** The Vault notes mentioning one paper, each with its mentions. */
 export interface VaultNoteGroup {
   note: VaultNote;
   mentions: VaultMention[];
 }
 
-export const MAX_VAULT_MENTIONS = 50_000;
-const MAX_TEXT = 2_000;
-const MAX_LABEL = 1_024;
-const MAX_PDF = 20;
+export const MAX_VAULT_MENTIONS = VAULT_MENTION_LIMITS.mentions;
+const MAX_TEXT = VAULT_MENTION_LIMITS.text;
+const MAX_LABEL = VAULT_MENTION_LIMITS.label;
+const MAX_ID = VAULT_MENTION_LIMITS.id;
+const MAX_PDF = VAULT_MENTION_LIMITS.pdf;
 
 export class VaultSnapshotError extends Error {}
 
@@ -77,7 +85,7 @@ function record(value: unknown, what: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function text(value: unknown, what: string, max = MAX_LABEL, optional = false): string {
+function text(value: unknown, what: string, max: number = MAX_LABEL, optional = false): string {
   if (value === undefined && optional) { return ""; }
   if (typeof value !== "string") { fail(`${what} must be a string`); }
   if (!optional && !value.trim()) { fail(`${what} must not be empty`); }
@@ -101,7 +109,7 @@ function time(value: unknown): number | undefined {
  */
 export function parseVaultSnapshot(body: unknown, receivedAt: number): VaultSnapshot {
   const payload = record(body, "body");
-  const vaultID = text(payload.vaultID, "vaultID", 200);
+  const vaultID = text(payload.vaultID, "vaultID", MAX_ID);
   if (/[\u0000-\u001f\u007f/\\]/.test(vaultID)) { fail("vaultID is not a Vault identity"); }
   const vaultName = text(payload.vaultName, "vaultName");
   const generatedAt = time(payload.generatedAt) ?? receivedAt;
@@ -123,7 +131,7 @@ export function parseVaultSnapshot(body: unknown, receivedAt: number): VaultSnap
       note = { vaultID, vaultName, path, title, format };
       notes.set(key, note);
     }
-    const nodeId = entry.nodeId === undefined ? undefined : text(entry.nodeId, `mentions[${index}].nodeId`, 200);
+    const nodeId = entry.nodeId === undefined ? undefined : text(entry.nodeId, `mentions[${index}].nodeId`, MAX_ID);
     const pdf = Array.isArray(entry.pdf)
       ? entry.pdf.filter((url): url is string => typeof url === "string" && PDF_ANCHOR.test(url)).slice(0, MAX_PDF)
       : [];
@@ -148,6 +156,13 @@ function compareInNote(left: VaultMention, right: VaultMention): number {
 
 export class VaultMentionIndex {
   private readonly vaults = new Map<string, VaultSnapshot>();
+  /**
+   * Every Vault that has sent a snapshot, even an empty one: an empty Vault holds no
+   * mentions but still runs the plugin, so it can open a paper's Raw or Canvas.
+   */
+  private readonly reporters = new Map<string, VaultReporter>();
+  /** Mentions by cited paper, built on first query after a change. */
+  private byCited?: Map<string, VaultMention[]>;
 
   /**
    * Replace the Vault's snapshot. An empty one forgets the Vault: the plugin sends it
@@ -156,10 +171,28 @@ export class VaultMentionIndex {
    */
   public put(snapshot: VaultSnapshot): void {
     if (snapshot.mentions.length) { this.vaults.set(snapshot.vaultID, snapshot); } else { this.vaults.delete(snapshot.vaultID); }
+    this.byCited = undefined;
+    this.report({ vaultID: snapshot.vaultID, vaultName: snapshot.vaultName, receivedAt: snapshot.receivedAt });
   }
 
   public clear(): void {
     this.vaults.clear();
+    this.reporters.clear();
+    this.byCited = undefined;
+  }
+
+  /** The Vault that reported in most recently, whether or not it holds mentions. */
+  public lastReporter(): VaultReporter | undefined {
+    let last: VaultReporter | undefined;
+    for (const reporter of this.reporters.values()) {
+      if (!last || reporter.receivedAt > last.receivedAt) { last = reporter; }
+    }
+    return last;
+  }
+
+  private report(reporter: VaultReporter): void {
+    const known = this.reporters.get(reporter.vaultID);
+    if (!known || reporter.receivedAt >= known.receivedAt) { this.reporters.set(reporter.vaultID, reporter); }
   }
 
   public snapshots(): VaultSnapshot[] {
@@ -172,9 +205,16 @@ export class VaultMentionIndex {
 
   /** Vault notes mentioning `paper`, most mentions first. */
   public citations(paper: PaperRef): VaultNoteGroup[] {
+    if (!this.byCited) {
+      this.byCited = new Map();
+      for (const mention of this.mentions()) {
+        const key = `${mention.cited.libraryID}:${mention.cited.itemKey}`;
+        const list = this.byCited.get(key);
+        if (list) { list.push(mention); } else { this.byCited.set(key, [mention]); }
+      }
+    }
     const grouped = new Map<string, VaultNoteGroup>();
-    for (const mention of this.mentions()) {
-      if (mention.cited.libraryID !== paper.libraryID || mention.cited.itemKey !== paper.itemKey) { continue; }
+    for (const mention of this.byCited.get(`${paper.libraryID}:${paper.itemKey}`) || []) {
       const key = vaultNoteKey(mention.note);
       let group = grouped.get(key);
       if (!group) {
@@ -191,9 +231,10 @@ export class VaultMentionIndex {
   }
 
   /** The snapshots as stored on disk; `restore` reads them back. */
-  public toJSON(): { version: 1; vaults: unknown[] } {
+  public toJSON(): { version: 1; vaults: unknown[]; reporters: VaultReporter[] } {
     return {
       version: 1,
+      reporters: [...this.reporters.values()],
       vaults: this.snapshots().map((snapshot) => ({
         vaultID: snapshot.vaultID,
         vaultName: snapshot.vaultName,
@@ -226,6 +267,15 @@ export class VaultMentionIndex {
         this.put(parseVaultSnapshot(entry, receivedAt));
       } catch {
         // The next push from that Vault replaces it.
+      }
+    }
+    // Absent in files written before it was recorded.
+    const reporters = (stored as { reporters?: unknown }).reporters;
+    for (const entry of Array.isArray(reporters) ? reporters : []) {
+      const { vaultID, vaultName, receivedAt } = (entry || {}) as Record<string, unknown>;
+      const at = time(receivedAt);
+      if (typeof vaultID === "string" && vaultID && typeof vaultName === "string" && vaultName && at !== undefined) {
+        this.report({ vaultID, vaultName, receivedAt: at });
       }
     }
   }

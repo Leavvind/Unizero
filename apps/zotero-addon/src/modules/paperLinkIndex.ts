@@ -102,6 +102,8 @@ export function mentionsOf(source: PaperNote, links: DocumentLink[], time?: numb
 
 export class PaperLinkIndex {
   private readonly records = new Map<string, SourceRecord>();
+  /** Mentions by citing and by cited paper, built on first query after a change. */
+  private grouped?: { citing: Map<string, PaperMention[]>; cited: Map<string, PaperMention[]> };
 
   /** The fingerprint the source was last read at; undefined before its first good read. */
   public fingerprint(source: { libraryID: number; attachmentKey: string }): string | undefined {
@@ -111,6 +113,7 @@ export class PaperLinkIndex {
   /** Replace a source's mentions with those among `links`, read at `fingerprint`. */
   public put(source: PaperNote, fingerprint: string, links: DocumentLink[], time?: number): void {
     this.records.set(sourceKey(source), { source, fingerprint, time, mentions: mentionsOf(source, links, time) });
+    this.grouped = undefined;
   }
 
   /**
@@ -125,17 +128,19 @@ export class PaperLinkIndex {
       time: known?.time,
       error,
     });
+    this.grouped = undefined;
   }
 
   /** Forget every source not in `keys` (deleted, retagged, or its file gone). */
   public retain(keys: ReadonlySet<string>): void {
     for (const key of [...this.records.keys()]) {
-      if (!keys.has(key)) { this.records.delete(key); }
+      if (!keys.has(key) && this.records.delete(key)) { this.grouped = undefined; }
     }
   }
 
   public clear(): void {
     this.records.clear();
+    this.grouped = undefined;
   }
 
   public get size(): number {
@@ -155,14 +160,26 @@ export class PaperLinkIndex {
 
   /** Papers that `paper`'s own Raw or Canvas mentions. */
   public references(paper: PaperRef): MentionGroup[] {
-    const key = scopedKey(paper);
-    return groups(this.mentions().filter((mention) => scopedKey(mention.citing) === key), "cited");
+    return groups(this.byPaper().citing.get(scopedKey(paper)) || [], "cited");
   }
 
   /** Papers whose Raw or Canvas mentions `paper`. */
   public citations(paper: PaperRef): MentionGroup[] {
-    const key = scopedKey(paper);
-    return groups(this.mentions().filter((mention) => scopedKey(mention.cited) === key), "citing");
+    return groups(this.byPaper().cited.get(scopedKey(paper)) || [], "citing");
+  }
+
+  private byPaper(): { citing: Map<string, PaperMention[]>; cited: Map<string, PaperMention[]> } {
+    if (!this.grouped) {
+      const citing = new Map<string, PaperMention[]>(), cited = new Map<string, PaperMention[]>();
+      for (const record of this.records.values()) {
+        for (const mention of record.mentions) {
+          push(citing, scopedKey(mention.citing), mention);
+          push(cited, scopedKey(mention.cited), mention);
+        }
+      }
+      this.grouped = { citing, cited };
+    }
+    return this.grouped;
   }
 }
 
@@ -177,6 +194,11 @@ export function compareMentions(left: PaperMention, right: PaperMention): number
     || (left.nodeId || "").localeCompare(right.nodeId || "")
     || left.line - right.line
     || left.ch - right.ch;
+}
+
+function push<T>(map: Map<string, T[]>, key: string, value: T): void {
+  const list = map.get(key);
+  if (list) { list.push(value); } else { map.set(key, [value]); }
 }
 
 function groups(mentions: PaperMention[], by: "cited" | "citing"): MentionGroup[] {

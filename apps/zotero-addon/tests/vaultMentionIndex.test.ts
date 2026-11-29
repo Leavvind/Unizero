@@ -74,6 +74,21 @@ describe("vault mention snapshots", () => {
     expect(restored.snapshots()).toHaveLength(1);
   });
 
+  it("remembers the last Vault to report in, even with no mentions, across a restore", () => {
+    const index = new VaultMentionIndex();
+    index.put(parseVaultSnapshot(body([mention()]), 300));
+    index.put(parseVaultSnapshot(body([], { vaultID: "vault-2", vaultName: "Empty" }), 400));
+    expect(index.snapshots().map((snapshot) => snapshot.vaultID)).toEqual(["vault-1"]);
+    expect(index.lastReporter()).toEqual({ vaultID: "vault-2", vaultName: "Empty", receivedAt: 400 });
+    const restored = new VaultMentionIndex();
+    restored.restore(JSON.parse(JSON.stringify(index.toJSON())));
+    expect(restored.lastReporter()).toEqual({ vaultID: "vault-2", vaultName: "Empty", receivedAt: 400 });
+    // Files written before reporters were recorded fall back to their snapshots.
+    const legacy = new VaultMentionIndex();
+    legacy.restore({ version: 1, vaults: index.toJSON().vaults });
+    expect(legacy.lastReporter()?.vaultID).toBe("vault-1");
+  });
+
   it("keys notes apart from papers", () => {
     expect(vaultNoteKey({ vaultID: "v", path: "a/b.md" })).toBe("vault:v:a/b.md");
   });

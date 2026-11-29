@@ -49,7 +49,7 @@
 
 `zotero://open-pdf` 与 `unizero://` 不强绑定，改用基于结构块的固定配对规则（`DocumentLink.unit`）：
 
-- **单元** = 同一个 Markdown 段落、列表项或标题块；GFM 表格的每一行各为一个单元；Canvas 中为同一张文本卡片里的同一段。单元原文去掉链接语法后保留纯文本（上限 600 字）：Obsidian 注释 `%%…%%` 不进入原文，wikilink 取其显示文本（别名，或 `笔记 > 标题`），嵌入 `![[…]]` 略去。
+- **单元** = 同一个 Markdown 段落、列表项或标题块；GFM 表格的每一行各为一个单元；Canvas 中为同一张文本卡片、分组标签或连线标签里的同一段（连线标签中的提及以连线 ID 作卡片 ID，打开时插件在卡片与连线中都查找）。单元原文去掉链接语法后保留纯文本（上限 600 字）：Obsidian 注释 `%%…%%` 不进入原文，wikilink 取其显示文本（别名，或 `笔记 > 标题`），嵌入 `![[…]]` 略去。
 - 单元中出现指向 B 的 `unizero://paper/…` 记为一条 A → B 提及；**同一单元内多次链接同一篇论文只算一条提及**（Zotero 索引、Vault 推送与 Obsidian Paper pane 同一规则，`unitKey`）。单元按其在文档（或 Canvas 卡片）中的起始位置区分，原文相同的两个单元仍是两条提及。
 - 同一单元中的 `zotero://open-pdf/…` 作为这条提及的 PDF 锚点，可以有 0 个或多个，绝不跨段配对。没有 PDF 链接的单元仍是有效提及，只是没有 PDF 按钮。
 - **PDF 锚点校验与退化**：单元内的 PDF 链接来自用户文本，打开前必须精确匹配 Zotero 的 `open-pdf` 形态（`parsePdfAnchor`），且只打开对应文库的 PDF 附件，其余一律拒绝。优先按 `annotation` 打开；原批注已删时按物理页 `page`（`pageIndex = page - 1`）打开。
@@ -58,17 +58,18 @@
 ## 3. 共享解析与双端索引
 
 1. **共享链接解析包（`packages/links`，`@unizero/links`）。** Zotero 的 Uniconnection 不能依赖 Obsidian 运行，add-on 必须独立解析 Raw / Canvas 中的链接。`unizero://` 语法、Markdown / Canvas 结构扫描、证据单元提取、角色判定与 PDF 锚点解析集中在 `packages/links`，无宿主 API、无 Node 内置模块。插件与 add-on 经 `file:` 依赖各自打包（add-on 构建把 `decode-named-character-reference` 固定到无 DOM 实现；MCP 目前不扫描笔记，尚未使用）。
-2. **Zotero 侧链接索引（`paperLinkIndex.ts`、`paperLinkSources.ts`）。** Obsidian 修改 Canvas / Raw 时 Zotero 收不到文件通知，因此在打开、切回或刷新 Uniconnection 标签页时经 `listLinkSources` 扫描所有文库的 Raw / Canvas：
-   - 指纹为 `附件版本 + 文件大小 + 修改时间`，未变文件不重读；不含 `unizero` 的文本直接跳过解析；每解析 8 个文件让出一次事件循环（暂未放到 worker，大库实测卡顿再议）。
+2. **Zotero 侧链接索引（`paperLinkIndex.ts`、`paperLinkSources.ts`）。** Obsidian 修改 Canvas / Raw 时 Zotero 收不到文件通知，因此在打开、切回或刷新 Uniconnection 标签页时，以及标签页可见期间任何条目、标签或分类变动停止 1.5 秒后（隐藏时标记过期，切回再读），经 `listLinkSources` 扫描所有文库的 Raw / Canvas：
+   - 指纹为 `附件版本 + 文件大小 + 修改时间`，未变文件不重读；不含 `unizero`（Canvas 另须不含 `\u` 转义）的文本跳过解析（Canvas 仍校验 JSON，非法即读取失败）；每解析 8 个文件让出一次事件循环（暂未放到 worker，大库实测卡顿再议）。
    - 纯内存派生态，可删除重建，关闭时清空，不写回附件、笔记或缓存分片。
    - 读取失败的文件（如保存中途的 Canvas）保留上次提及并在状态栏计数，下次刷新重读；不在本机的附件不计入，状态栏单独计数。
    - **支持跨库提及**：链接自带 `libraryID`，跨库边键仍为 `ScopedItemKey`，展示时标出所属文库。
 3. **Obsidian 侧索引（`linkIndex.ts`）。** 扫描时将 `unit` 随每条链接记入索引（Zotero 文档索引缓存升至 schema 4：`nocite` 链接不入索引，旧缓存整份丢弃重扫）。需开启 **Index Zotero documents**；未开启时显示“未索引”，不能显示为 `0`。
 4. **Vault 提及推送（`POST /vault-mentions`）。** Zotero 读不到 Vault，也不另建 Vault 索引；由已经索引 Vault 的插件把“Vault 笔记 → 论文”的提及整份推给 add-on：
    - **内容**：每条为被提及论文的 `libraryID + itemKey`、笔记路径与标题、格式、行号、Canvas 卡片 ID、证据单元原文与同段 PDF 锚点、笔记修改时间；同一单元内多次链接同一篇论文只算一条；`nocite` 链接本就不在索引中。Zotero 自己的 Raw / Canvas / 普通附件不推送（add-on 自行扫描论文笔记）。
-   - **时机**：Vault 索引完成一轮（`complete` 或 `partial`）后，索引变动停止 5 秒再发；与上次已发内容相同则不发；失败或 add-on 未宣告 `vault-mentions` 能力时 60 秒后重试。设置项 **Show Vault notes in Zotero**（默认开）可关闭，关闭后每次会话发一次空快照清除 Zotero 中本 Vault 的记录（失败不定时重试）。Vault 换了新 `vaultID` 时先为旧 ID 发空快照，避免残留；只改 Vault 名称也会重发。
-   - **Zotero 侧存储**：按 `vaultID` 整份替换，空快照即删除该 Vault（状态栏不再列出），格式错误整份拒绝（400），PDF 锚点只保留严格匹配 `open-pdf` 形态的。快照缓存在 `<dataDir>/unizero/vault-mentions.json`，属派生缓存：删除后等下次推送重建；Obsidian 关闭时显示最后一次快照，状态栏标出同步时间。不触碰任何 Zotero 条目。
-   - **打开**：路径只作标签和回传地址，Zotero 从不读取。Zotero 只显示笔记名与提及次数，不显示单元原文；点击笔记行调用 `obsidian://unizero?vault=…&vaultID=…&file=…&line=…&node=…`（Vault 内相对路径用 `file`，因为 Obsidian 自己把 `path` 当作绝对文件系统路径来选 Vault）；插件核对 `vaultID` 与路径确为本 Vault 的笔记后，在首处提及的行或卡片打开，否则提示而不猜测。
+   - **上限与裁剪**（`packages/links` 的 `VAULT_MENTION_LIMITS`，两端共用）：每份快照至多 50 000 条提及；单元原文至多 2 000 字；Vault 名称、笔记路径与标题至多 1 024 字；Vault ID 与 Canvas 卡片 ID 至多 200 字；每条至多 20 个 PDF 锚点。插件发送前先裁剪：路径或卡片 ID 超限的笔记 / 提及略去，标题、名称与原文截断，超出条数上限的按路径顺序丢弃尾部，避免一篇异常笔记让整个 Vault 被拒。
+   - **时机**：Vault 索引完成一轮（`complete` 或 `partial`）后，索引变动停止 5 秒再发；与上次已发内容相同则不发；网络失败或 add-on 未宣告 `vault-mentions` 能力时 60 秒后重试；被 Zotero 以 4xx 拒收的快照原样重发必然再失败，内容（或端点、Vault 身份与名称）变化前不再发送。设置项 **Show Vault notes in Zotero**（默认开）可关闭，关闭后每次会话发一次空快照清除 Zotero 中本 Vault 的记录（失败不定时重试）。Vault 换了新 `vaultID` 时先为旧 ID 发空快照，避免残留；只改 Vault 名称也会重发。
+   - **Zotero 侧存储**：按 `vaultID` 整份替换，空快照即删除该 Vault 的提及（状态栏不再列出），格式错误或超限整份拒绝（400），PDF 锚点只保留严格匹配 `open-pdf` 形态的。每个发过快照的 Vault（含空快照）另记为“最近上报者”（`vaultID`、名称、接收时间），供 Raw / Canvas 按钮选 Vault。快照与上报者记录缓存在 `<dataDir>/unizero/vault-mentions.json`，属派生缓存：删除后等下次推送重建；Obsidian 关闭时显示最后一次快照，状态栏标出同步时间。不触碰任何 Zotero 条目。
+   - **打开**：路径只作标签和回传地址，Zotero 从不读取。Zotero 只显示笔记名与提及次数，不显示单元原文：原文只用于栏内搜索匹配（`searchText`）；点击笔记行调用 `obsidian://unizero?vault=…&vaultID=…&file=…&line=…&node=…`（Vault 内相对路径用 `file`，因为 Obsidian 自己把 `path` 当作绝对文件系统路径来选 Vault）；插件核对 `vaultID` 与路径确为本 Vault 的笔记后，在首处提及的行或卡片打开，否则提示而不猜测。
 5. **写入只在 Obsidian。** 不提供“在 Zotero 中拖高亮写入 Canvas”：Obsidian 打开同一 Canvas 时两边会互相覆盖。Zotero 侧在 Uniconnection 中的唯一写操作是 `+ Canvas` 新建空 Canvas（`ensureCanvasAttachment`）。
 
 ## 4. 界面与宿主边界
@@ -81,7 +82,7 @@
 - **退役旧表面**：条目面板的 UniConnection sidebar 与独立的 `UniConnection full` 窗口已退役（原用于与 PDF 并排拖放摘句，写入移至 Obsidian 后不再需要）。
 - **总览双栏与活动信号**：左栏（References）按最近活动列出正在处理的论文及其提及的对端；右栏（Citations）列出被提及的论文及提及方。活动时间只取两类本地信号：所在 Raw / Canvas 文件的修改时间（文件无段落级时间）与附件批注最新 `dateAdded`（单条按库聚合 SQL 查询，不逐条加载批注条目）；不再计入普通笔记编辑与 References 载入。
 - **单标签内论文页**：双击论文标题或点击相关论文在同一标签页内进入专属页，**Back** 逐级返回直至总览（切换文库或分类回到总览），不为每篇论文新开 Zotero 标签以免放大会话恢复问题。
-  - **References / Citations**：展示单元原文、PDF 按钮与 Raw / Canvas 按钮。Canvas 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&canvas=<附件键>&node=<卡片 ID>`，Raw 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&raw=<附件键>&line=<单元起始行，0 起>`，都只带 Zotero 标识，插件经 `/artifacts` 取得文件（须为该论文的 `canvas` / `raw` 附件），以 `file:` 外部文件打开并选中卡片或跳到该行（`vault` 取最近推送快照的 Vault，缺省时由 Obsidian 选择）。
+  - **References / Citations**：展示单元原文、PDF 按钮与 Raw / Canvas 按钮。Canvas 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&canvas=<附件键>&node=<卡片 ID>`，Raw 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&raw=<附件键>&line=<行号，0 起>`（该单元中首个指向这篇论文的链接所在行，多行段落中不一定是单元起始行），都只带 Zotero 标识，插件经 `/artifacts` 取得文件（须为该论文的 `canvas` / `raw` 附件），以 `file:` 外部文件打开并选中卡片（或连线）或跳到该行（`vault` 取最近上报的 Vault，含只发过空快照的，见 §3 第 4 条；从未上报时缺省，由 Obsidian 选择）。
   - **Bibliography（折叠区）**：收纳数据源 References / Citations 与库内 Relation（`coupledWith`），展开只读缓存，显式点击 **Fetch** 才请求数据源。
 - **Vault 笔记**：总览右栏与论文页 Citations 同时列出提及该论文的 Vault 笔记（§3 第 4 条），徽标 `✎` 单独计数，论文页另设 “Vault 笔记” 小节；只显示笔记名、所在 Vault 与文件夹及提及次数，不展开单元原文；点击即在 Obsidian 中打开到首处提及的行或卡片。收到新快照时，已打开的标签页自动重载。
 

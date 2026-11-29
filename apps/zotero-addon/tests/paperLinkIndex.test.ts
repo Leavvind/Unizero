@@ -60,8 +60,11 @@ describe("paper-link index", () => {
     const index = built();
     const a = note("AKEY0001", "RAWA0001", "raw");
     expect(index.fingerprint(a)).toBe("f1");
+    // Asked before each change, so a stale lookup would show.
+    expect(index.references({ libraryID: 1, itemKey: "AKEY0001" }).map((group) => group.mentions.length)).toEqual([2, 1]);
     index.put(a, "f1b", scanDocumentLinks("nothing here"), 400);
     expect(index.references({ libraryID: 1, itemKey: "AKEY0001" }).map((group) => group.mentions.length)).toEqual([1]);
+    expect(index.citations({ libraryID: 1, itemKey: "BKEY0001" }).map((group) => group.paper.itemKey)).toEqual(["AKEY0001", "DKEY0001"]);
     index.retain(new Set([sourceKey(a)]));
     expect(index.size).toBe(1);
     expect(index.citations({ libraryID: 1, itemKey: "BKEY0001" })).toEqual([]);

@@ -3,8 +3,8 @@
  * (docs/UNICONNECTION.md §3).
  *
  * Obsidian edits these files without Zotero hearing of it, so the index is refreshed
- * when Uniconnection opens or reloads: every Raw and Canvas is listed through the
- * same read-only discovery as the bridge, its size and modification time are
+ * when Uniconnection opens, is reselected or reloads: every Raw and Canvas is listed through the
+ * same read-only discovery as the bridge, its version, size and modification time are
  * checked, and only a file whose fingerprint changed is read and parsed again.
  * Read-only: nothing is written to an attachment, a note, or the cache.
  */
@@ -42,19 +42,29 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 class PaperLinks {
   public readonly index = new PaperLinkIndex();
-  private running?: Promise<PaperLinkRefresh>;
+  private running?: { generation: number; pass: Promise<PaperLinkRefresh> };
   private generation = 0;
 
-  /** Bring the index up to date with the files. Concurrent callers share one pass. */
-  public refresh(): Promise<PaperLinkRefresh> {
-    if (!this.running) {
+  /**
+   * Bring the index up to date with the files. Concurrent callers share one pass. A
+   * caller whose pass was cut short by clear() waits for the next one, so nobody
+   * reads the index while it is being refilled.
+   */
+  public async refresh(): Promise<PaperLinkRefresh> {
+    while (true) {
       const generation = this.generation;
-      const running = this.run(generation).finally(() => {
-        if (this.running === running) { this.running = undefined; }
-      });
-      this.running = running;
+      if (this.running?.generation !== generation) {
+        const running = {
+          generation,
+          pass: this.run(generation).finally(() => {
+            if (this.running === running) { this.running = undefined; }
+          }),
+        };
+        this.running = running;
+      }
+      const report = await this.running!.pass;
+      if (generation === this.generation) { return report; }
     }
-    return this.running;
   }
 
   /** Forget everything; the next refresh reads every file again. */
@@ -86,9 +96,11 @@ class PaperLinks {
         time = Number(stat.lastModified) || undefined;
         fingerprint = `${source.version}|${stat.size}|${stat.lastModified}`;
       } catch (error) {
+        if (generation !== this.generation) { return report; }
         this.index.fail(note, String((error as Error)?.message || error));
         continue;
       }
+      if (generation !== this.generation) { return report; }
       if (this.index.fingerprint(note) === fingerprint) { continue; }
       try {
         const text = String(await IOUtils.readUTF8(source.path));
@@ -96,6 +108,7 @@ class PaperLinks {
         const links = source.format === "canvas" ? scanCanvasLinks(text) : scanDocumentLinks(text);
         this.index.put(note, fingerprint, links, time);
       } catch (error) {
+        if (generation !== this.generation) { return report; }
         this.index.fail(note, String((error as Error)?.message || error));
       }
       report.read += 1;

@@ -81,6 +81,12 @@ interface Build {
   index: LibraryIndex;
   notes: Promise<LibraryIndex>;
   done: Promise<void>;
+  /**
+   * Items an item event re-indexed or retracted during the build. Their state in
+   * `index` is newer than any shard the build read before the event, so the build
+   * leaves them alone.
+   */
+  touched: Set<ScopedItemKey>;
 }
 
 interface LibraryIndex {
@@ -208,11 +214,11 @@ export class UniConnection {
     });
     // Nobody may be waiting on the excerpt stage; its failure is reported by `done`.
     notes.catch(() => undefined);
-    const build: Build = { index, notes, done: Promise.resolve() };
+    const build: Build = { index, notes, done: Promise.resolve(), touched: new Set() };
     this.builds.set(libraryID, build);
     build.done = (async () => {
       try {
-        await this.rebuild(index, () => notesReady(index));
+        await this.rebuild(build, () => notesReady(index));
       } catch (error) {
         notesFailed(error);
         throw error;
@@ -222,10 +228,14 @@ export class UniConnection {
         }
       }
     })();
+    // An excerpt query may start the build and wait only on `notes`; a later failure
+    // still reaches every caller of `done`, but is never an unhandled rejection.
+    build.done.catch(() => undefined);
     return build;
   }
 
-  private async rebuild(next: LibraryIndex, notesReady: () => void): Promise<void> {
+  private async rebuild(build: Build, notesReady: () => void): Promise<void> {
+    const next = build.index;
     const libraryID = next.libraryID;
     const items = (await Zotero.Items.getAll(libraryID, true, false))
       .filter((item: Zotero.Item) => item.isRegularItem?.() && !item.deleted);
@@ -260,11 +270,11 @@ export class UniConnection {
         this.cache.readRecordDirect(item, CACHE_KEY_REFERENCES)));
       batch.forEach((item, index) => {
         const scopedKey = libraryItemIdentity(item);
-        // Trashed or deleted while the build ran (item changes reach `next` too).
-        if (!next.items.has(scopedKey)) { return; }
+        // Trashed or deleted while the build ran (item changes reach `next` too), or
+        // re-indexed by an item event from a shard at least as new as this read.
+        if (!next.items.has(scopedKey) || build.touched.has(scopedKey)) { return; }
         const record = records[index];
         if (isReferencesCache(record) && cacheMatchesItem(record, item)) {
-          // An ingestItem during the build may already have indexed this item.
           this.retractReferences(next, scopedKey);
           this.ingestReferences(next, item, record);
         }
@@ -288,12 +298,15 @@ export class UniConnection {
     const targets = this.liveIndexes(item.libraryID);
     if (!targets.length) { return false; }
     const scopedKey = libraryItemIdentity(item);
+    this.touch(item.libraryID, scopedKey);
     for (const index of targets) { this.retractFrom(index, scopedKey); }
     if (!item.isRegularItem?.() || item.deleted) { return true; }
 
     const record = known
       ? known.record
       : await this.cache.readRecordDirect(item, CACHE_KEY_REFERENCES);
+    // A build may have started while the shard was read.
+    this.touch(item.libraryID, scopedKey);
     for (const index of this.liveIndexes(item.libraryID)) {
       this.retractFrom(index, scopedKey);
       this.ingestSelf(index, item);
@@ -339,6 +352,7 @@ export class UniConnection {
   public retract(scopedKey: ScopedItemKey): void {
     const libraryID = libraryIDFromScopedKey(scopedKey);
     if (libraryID === undefined) { return; }
+    this.touch(libraryID, scopedKey);
     for (const index of this.liveIndexes(libraryID)) { this.retractFrom(index, scopedKey); }
   }
 
@@ -352,6 +366,7 @@ export class UniConnection {
     for (const index of candidates) {
       const scopedKey = index.itemIDs.get(itemID);
       if (!scopedKey) { continue; }
+      this.touch(index.libraryID, scopedKey);
       for (const live of this.liveIndexes(index.libraryID)) { this.retractFrom(live, scopedKey); }
       return index.libraryID;
     }
@@ -503,6 +518,11 @@ export class UniConnection {
       throw new Error(`Invalid Zotero libraryID: ${libraryID}`);
     }
     return this.startBuild(libraryID).notes;
+  }
+
+  /** Keep a build in progress from overwriting an item an event just re-indexed. */
+  private touch(libraryID: number, scopedKey: ScopedItemKey): void {
+    this.builds.get(libraryID)?.touched.add(scopedKey);
   }
 
   /** The published index and the one being built, for note changes that must reach both. */

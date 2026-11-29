@@ -29,7 +29,10 @@ export class OutgoingLinksView extends ItemView {
   private mentionTarget?: string;
   private stale = false;
   private readonly indexedAhead = new Set<string>();
+  /** Set by onClose: late index or metadata results must not draw into a closed pane. */
+  private closed = false;
   private readonly scheduleRender = debounce(() => {
+    if (this.closed) { return; }
     if (!this.contentEl.isShown()) { this.stale = true; return; }
     void this.render();
   }, 300, true);
@@ -38,6 +41,7 @@ export class OutgoingLinksView extends ItemView {
   getDisplayText(): string { return "UniZero Outgoing links"; }
   getIcon(): string { return "links-going-out"; }
   async onOpen(): Promise<void> {
+    this.closed = false;
     // The followed note's own record, and every UID it names, reach the pane through the link index.
     this.unsubscribe = this.plugin.vaultIndex.links.subscribe(() => this.scheduleRender());
     // Native links resolve when the note changes or a file they name appears or moves.
@@ -50,9 +54,9 @@ export class OutgoingLinksView extends ItemView {
     await this.render();
   }
   onResize(): void { this.showIfStale(); }
-  async onClose(): Promise<void> { this.unsubscribe?.(); this.scheduleRender.cancel(); this.generation++; }
+  async onClose(): Promise<void> { this.closed = true; this.unsubscribe?.(); this.scheduleRender.cancel(); this.generation++; }
   private showIfStale(): void {
-    if (this.stale && this.contentEl.isShown()) { this.stale = false; void this.render(); }
+    if (!this.closed && this.stale && this.contentEl.isShown()) { this.stale = false; void this.render(); }
   }
   private indexAhead(file: TFile): void {
     if (this.indexedAhead.has(file.path)) { return; }
@@ -215,6 +219,7 @@ export class OutgoingLinksView extends ItemView {
     el.onkeydown = (event) => { if (event.key === "Enter" && event.target === el) { open(); } };
   }
   private async render(): Promise<void> {
+    if (this.closed) { return; }
     const generation = ++this.generation;
     this.plugin.syncActiveDocument();
     const index = this.plugin.vaultIndex.links;

@@ -150,8 +150,11 @@ reads the catalog back.
 
 `UniConnection` (`src/modules/uniConnection.ts`) is memory-only and rebuildable from
 per-item `References-Resolved-v4` cache shards, item identifiers, and child notes tagged
-`unizero:excerpts`. One reverse index serves the References / Citations lists,
-bibliographic coupling (`relation`), Uniconnection's Bibliography, and the bridge:
+`unizero:excerpts`. It serves bibliographic coupling (`coupledWith`, the Relation list in
+Uniconnection's and the Paper pane's Bibliography) and the bridge's `GET /relations`
+(`relationsOf`, plus the `excerpts` field). Uniconnection's References / Citations come
+from Raw / Canvas links instead (`src/modules/paperLinkIndex.ts`, see
+[Host surface](#host-surface-uniconnection)):
 
 - **Stable edge keys only.** `edgeIdentity` yields `doi:` / `arxiv:` / `s2:`; rows without
   one are skipped rather than keyed by title.
@@ -204,10 +207,12 @@ Exact add-on paths: [Stored state](../apps/zotero-addon/README.md#stored-state).
 
 - **Uniconnection** (`src/ui/unizeroHome.ts`, `Zotero_Tabs.add` type `unizeroHome` — the
   internal type keeps its name, and has no `-` because Zotero splits tab types on
-  hyphens): a main-window tab of paper-to-paper relations. On open and reload it refreshes
-  the memory-only paper-link index (`src/zotero/paperLinkSources.ts`): every Raw / Canvas
-  attachment is listed through `listLinkSources`, checked by size and modification time,
-  and only changed files are read and parsed with `packages/links`. Annotation activity
+  hyphens): a main-window tab of paper-to-paper relations. On open, reselect and reload —
+  including 1.5 s after any item, tag or collection change while the tab is visible — it
+  refreshes the memory-only paper-link index (`src/zotero/paperLinkSources.ts`): every Raw /
+  Canvas attachment is listed through `listLinkSources`, checked by attachment version,
+  size and modification time, and only changed files are read and parsed with
+  `packages/links`. Annotation activity
   comes from one SQL aggregate (`src/zotero/uniConnectionActivity.ts`). The paper page's
   Bibliography reads provider caches through `views.ts` and fetches only on a click;
   `ensureCanvasAttachment` on `+ Canvas` is the tab's only write. Citations also lists

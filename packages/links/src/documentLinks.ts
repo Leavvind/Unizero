@@ -292,6 +292,8 @@ export function canvasTextFields(json: string): CanvasTextField[] {
   return fields;
 }
 export function scanCanvasLinks(json: string): DocumentLink[] {
+  // No field can hold a link (a `\u` escape could still spell one): validate, skip the tree.
+  if (!mayContainDocumentLinks(json) && !json.includes("\\u")) { JSON.parse(json); return []; }
   return canvasTextFields(json).flatMap((field) => scanDocumentLinks(field.text)
     .map((link) => ({ ...link, nodeId: field.nodeId, field: { from: field.from, to: field.to, text: field.text } })));
 }

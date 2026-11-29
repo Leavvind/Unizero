@@ -126,6 +126,8 @@ interface HomeView {
   paperCount: number;
   /** The last file read: how many notes could not be read. */
   refresh?: PaperLinkRefresh;
+  /** Papers as the last load found them, each looked up once. */
+  summary?: (key: string) => HomePaper | undefined;
   data: Record<HomeColumn, HomeRow[]>;
   /** Drawn rows by `column|scopedKey`, reused while the row and its partner fold are unchanged. */
   drawn: Map<string, { row: HomeRow; all: boolean; element: HTMLElement }>;
@@ -225,6 +227,17 @@ function summaryOf(key: string): HomePaper | undefined {
   return item?.isRegularItem() ? paperOf(item) : undefined;
 }
 
+type Summaries = (key: string) => HomePaper | undefined;
+
+/** summaryOf, looked up once per paper: one load asks for the same paper many times. */
+function cachedSummaries(): Summaries {
+  const known = new Map<string, HomePaper | undefined>();
+  return (key) => {
+    if (!known.has(key)) { known.set(key, summaryOf(key)); }
+    return known.get(key);
+  };
+}
+
 function homeMention(mention: PaperMention): HomeMention {
   return {
     attachmentKey: mention.source.attachmentKey,
@@ -250,14 +263,14 @@ function vaultHomeMention(mention: VaultMention): HomeMention {
 }
 
 /** Vault notes' mentions as note → cited pairs; the note's key stands where a citing paper's would. */
-function vaultPairs(mentions: VaultMention[]): HomePair[] {
+function vaultPairs(mentions: VaultMention[], summary: Summaries): HomePair[] {
   const pairs = new Map<string, HomePair>();
   for (const mention of mentions) {
     const citing = vaultNoteKey(mention.note), cited = scopedKeyOf(mention.cited);
     const key = `${citing}|${cited}`;
     let pair = pairs.get(key);
     if (!pair) {
-      pair = { citing, cited, missing: !summaryOf(cited), mentions: [], note: mention.note };
+      pair = { citing, cited, missing: !summary(cited), mentions: [], note: mention.note };
       pairs.set(key, pair);
     }
     pair.mentions.push(vaultHomeMention(mention));
@@ -275,14 +288,14 @@ function syncedAgo(time: number): string {
 }
 
 /** The index's mentions as citing → cited pairs. */
-function homePairs(mentions: PaperMention[]): HomePair[] {
+function homePairs(mentions: PaperMention[], summary: Summaries): HomePair[] {
   const pairs = new Map<string, HomePair>();
   for (const mention of mentions) {
     const citing = scopedKeyOf(mention.citing), cited = scopedKeyOf(mention.cited);
     const key = `${citing}|${cited}`;
     let pair = pairs.get(key);
     if (!pair) {
-      pair = { citing, cited, missing: !summaryOf(cited), mentions: [] };
+      pair = { citing, cited, missing: !summary(cited), mentions: [] };
       pairs.set(key, pair);
     }
     pair.mentions.push(homeMention(mention));
@@ -658,9 +671,11 @@ export class UnizeroHome {
       const scope = new Map(items.map((item) => [`${item.libraryID}:${item.key}`, item]));
       view.paperCount = scope.size;
       view.refresh = refresh;
+      const summary = cachedSummaries();
+      view.summary = summary;
       view.data = homeColumns({ keys: scope.keys(), paper: (key) => paperOf(scope.get(key)!) },
-        [...homePairs(paperLinks.index.mentions()), ...vaultPairs(vaultMentions.index.mentions())],
-        { highlights }, summaryOf);
+        [...homePairs(paperLinks.index.mentions(), summary), ...vaultPairs(vaultMentions.index.mentions(), summary)],
+        { highlights }, summary);
     } catch (error) {
       if (generation !== view.generation) { return; }
       view.error = String((error as Error)?.message || error);
@@ -1096,8 +1111,7 @@ export class UnizeroHome {
     position: { line?: number; nodeId?: string },
   ): void {
     const separator = citing.indexOf(":");
-    const vault = vaultMentions.index.snapshots().reduce<{ vaultName: string; receivedAt: number } | undefined>(
-      (best, snapshot) => !best || snapshot.receivedAt > best.receivedAt ? snapshot : best, undefined);
+    const vault = vaultMentions.index.lastReporter();
     try {
       launchObsidianURL(obsidianSourceURL({
         libraryID: Number(citing.slice(0, separator)), itemKey: citing.slice(separator + 1), ...source,
@@ -1201,7 +1215,6 @@ export class UnizeroHome {
     view.ui.page.scrollTop = scrollTop;
   }
 
-  /** References: what this paper's notes mention. Citations: whose notes mention it. */
   /** References: what this paper's notes mention. Citations: whose notes, and which Vault notes, mention it. */
   private relationSection(
     view: HomeView,
@@ -1229,7 +1242,7 @@ export class UnizeroHome {
     }
     for (const group of groups) {
       const key = scopedKeyOf(group.paper);
-      const other = summaryOf(key);
+      const other = (view.summary ?? summaryOf)(key);
       const element = create(doc, "div", `${CLASS}__partner is-open`);
       element.classList.toggle("is-missing", !other);
       const line = create(doc, "div", `${CLASS}__partner-line`);

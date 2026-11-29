@@ -17,6 +17,8 @@ const FILE = "vault-mentions.json";
 class VaultMentionStore {
   public readonly index = new VaultMentionIndex();
   private loading?: Promise<void>;
+  /** Bumped by shutdown, so a cache read still in flight lands nowhere. */
+  private generation = 0;
   private writing: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
@@ -24,15 +26,15 @@ class VaultMentionStore {
     return PathUtils.join(addonDataDirectory(), FILE);
   }
 
-  /** Reads the cache file once; later calls wait on the same read. */
+  /** Reads the cache file once; later calls wait on the same read, and `put` waits for it first. */
   public ready(): Promise<void> {
     if (!this.loading) {
+      const generation = this.generation;
       this.loading = (async () => {
         try {
-          // A snapshot pushed before the read finished is newer than the file.
-          const pushed = new Map(this.index.snapshots().map((snapshot) => [snapshot.vaultID, snapshot]));
-          this.index.restore(JSON.parse(String(await IOUtils.readUTF8(this.path()))));
-          for (const snapshot of pushed.values()) { this.index.put(snapshot); }
+          const stored = JSON.parse(String(await IOUtils.readUTF8(this.path())));
+          if (generation !== this.generation) { return; }
+          this.index.restore(stored);
         } catch (error) {
           if (!isMissingFile(error)) { ztoolkit.log("[vault-mentions] cache unreadable", error); }
         }
@@ -65,6 +67,7 @@ class VaultMentionStore {
 
   /** Forget the in-memory copy at shutdown; the file stays for the next start. */
   public shutdown(): void {
+    this.generation += 1;
     this.listeners.clear();
     this.index.clear();
     this.loading = undefined;
