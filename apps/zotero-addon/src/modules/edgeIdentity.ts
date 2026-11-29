@@ -50,6 +50,23 @@ export function edgeIdentity(info: ItemBaseInfo | undefined): string | undefined
 }
 
 /**
+ * Every stable key a record carries, in {@link edgeIdentity}'s order.
+ *
+ * An edge has one name, but "is this paper already in the library?" should match
+ * on any of them: a preprint record with an arXiv ID and a DOI is the same work as
+ * a library item that only carries the arXiv ID.
+ */
+export function edgeIdentities(info: ItemBaseInfo | undefined): string[] {
+  const identifiers = info?.identifiers;
+  if (!identifiers) { return []; }
+  return [
+    edgeIdentity({ ...info, identifiers: { DOI: identifiers.DOI } } as ItemBaseInfo),
+    edgeIdentity({ ...info, identifiers: { arXiv: identifiers.arXiv } } as ItemBaseInfo),
+    edgeIdentity({ ...info, identifiers: { paperID: identifiers.paperID } } as ItemBaseInfo),
+  ].filter((key): key is string => Boolean(key));
+}
+
+/**
  * Copy a list for persistence, stamping each entry with its edge key and where the
  * entry came from.
  *

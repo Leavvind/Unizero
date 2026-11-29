@@ -15,6 +15,7 @@ import {
   unregisterUniConnectionMenu,
 } from "../ui/menus";
 import { closePanel, closePanelForOwner, openPanel } from "../ui/panel";
+import { PaperSection } from "../ui/paperSection";
 import { UnizeroHome } from "../ui/unizeroHome";
 import { paperLinks } from "../zotero/paperLinkSources";
 import { vaultMentions } from "../zotero/vaultMentionStore";
@@ -31,6 +32,9 @@ function uniconnection(views: Views): UnizeroHome {
   });
   return home;
 }
+
+/** The UniZero item-pane section; registered once, styled per main window. */
+let section: PaperSection | undefined;
 
 const relations: FeatureModule = {
   id: "literature.relations",
@@ -51,13 +55,18 @@ const relations: FeatureModule = {
     const tab = uniconnection(views);
     tab.register(win);
     registerUniConnectionMenu(win, (mainWindow, item) => tab.openPaper(mainWindow, item));
+    section ||= new PaperSection({ openPaper: (mainWindow, item) => tab.openPaper(mainWindow, item) });
+    section.register(win);
   },
   onWindowUnload(win) {
+    section?.unregister(win);
     home?.unregister(win);
     unregisterUniConnectionMenu(win);
   },
   onShutdown() {
     uniConnectionSync.unregister();
+    section?.shutdown();
+    section = undefined;
     home?.shutdown();
     home = undefined;
     paperLinks.clear();

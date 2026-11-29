@@ -759,6 +759,10 @@ a.unizero-links__name:hover {
   white-space: nowrap;
 }
 
+.unizero-import__title {
+  font-weight: var(--font-semibold);
+}
+
 .unizero-choice {
   display: flex;
   align-items: baseline;

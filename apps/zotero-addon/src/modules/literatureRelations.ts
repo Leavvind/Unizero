@@ -1,4 +1,4 @@
-import { edgeIdentity } from "./edgeIdentity";
+import { edgeIdentities } from "./edgeIdentity";
 import { readItemPaperIdentifiers } from "./itemIdentifiers";
 import type { RelationSourceKey } from "./mergeRelations";
 
@@ -147,11 +147,15 @@ async function libraryMembershipIndex(
 
   for (const item of items) {
     const identifiers = readItemPaperIdentifiers(item);
-    if (identifiers.doi) {
-      byIdentity.set(`doi:${identifiers.doi.toLowerCase()}`, item);
-    }
-    if (identifiers.semanticScholarPaperId) {
-      byIdentity.set(`s2:${identifiers.semanticScholarPaperId.toLowerCase()}`, item);
+    // Keyed exactly as edgeIdentity names a record, so either side normalises alike.
+    for (const key of edgeIdentities({
+      identifiers: {
+        DOI: identifiers.doi,
+        arXiv: identifiers.arxiv,
+        paperID: identifiers.semanticScholarPaperId,
+      },
+    } as ItemBaseInfo)) {
+      if (!byIdentity.has(key)) { byIdentity.set(key, item); }
     }
     const title = normalTitle(item.getField("title"));
     if (title.length >= 12 && !byTitle.has(title)) {
@@ -181,9 +185,10 @@ export async function resolveLibraryMembership(
   const { byIdentity, byTitle } = await libraryMembershipIndex(libraryID);
 
   for (const entry of entries) {
-    const identity = edgeIdentity(entry);
     const title = normalTitle(entry.title || entry.text);
-    const match = (identity && byIdentity.get(identity)) ||
+    const match = edgeIdentities(entry)
+      .map((identity) => byIdentity.get(identity))
+      .find(Boolean) ||
       (title.length >= 12 ? byTitle.get(title) : undefined);
     if (match) { entry._item = match; }
     result.set(entry, match);

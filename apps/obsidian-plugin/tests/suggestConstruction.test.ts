@@ -19,7 +19,7 @@ vi.mock("obsidian", () => {
     constructor(public app: unknown) {}
     setInstructions(): void {}
   }
-  return { EditorSuggest, Notice: class {} };
+  return { EditorSuggest, Modal: class {}, Notice: class {}, Setting: class {} };
 });
 
 describe("constructing the suggesters", () => {

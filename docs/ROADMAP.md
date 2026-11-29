@@ -9,18 +9,10 @@ and [ARCHITECTURE.md](ARCHITECTURE.md). Landed items are removed, not annotated.
   features never run in a host are listed in the
   [design handoff](UNIZERO_LINKS_DESIGN.md#宿主验收记录).
 - **Import from Obsidian.** Let an explicit user action add or update papers in Zotero
-  from exploration results. Not implemented; needs a separate write contract, since
-  the bridge only acts on a paper's own Raw and Canvas.
+  from exploration results. The bridge can add a paper by identifier (`POST /items`);
+  updating existing items needs a separate write contract.
 - **Literature exploration.** Discover papers, sort results, and follow related papers
   from notes. The next concrete feature still needs to be chosen.
-
-## Uniconnection
-
-Design: [UNICONNECTION.md](UNICONNECTION.md).
-
-- **Online `@` search and import.** Search providers from `@` and import the chosen paper
-  into Zotero before inserting its link ([UNICONNECTION.md §7](UNICONNECTION.md#7-未完成扩展));
-  depends on the write contract of **Import from Obsidian** above.
 
 ## Citation excerpts
 

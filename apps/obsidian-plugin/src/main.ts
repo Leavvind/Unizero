@@ -299,6 +299,16 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
     if (!isCaptureMode(this.settings.captureMode)) {
       this.settings.captureMode = DEFAULT_SETTINGS.captureMode;
     }
+    const importLibrary = this.settings.importLibraryID;
+    if (importLibrary !== null && !(Number.isSafeInteger(importLibrary) && importLibrary > 0)) {
+      this.settings.importLibraryID = null;
+    }
+    if (typeof this.settings.importCollectionKey !== "string" || !/^[A-Za-z0-9]*$/.test(this.settings.importCollectionKey)) {
+      this.settings.importCollectionKey = "";
+    }
+    if (typeof this.settings.importAttachments !== "boolean") {
+      this.settings.importAttachments = DEFAULT_SETTINGS.importAttachments;
+    }
   }
 
   async saveSettings(effect: "reconnect" | "none" = "reconnect"): Promise<void> {

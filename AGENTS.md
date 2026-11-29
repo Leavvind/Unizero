@@ -42,7 +42,8 @@ process boundaries; `docs/README.md` for the document map. Open
    carry `unizero:<kind>`; display titles and storage paths are not identity.
 5. **The bridge is mostly read-only and never acts unbidden.** GET endpoints never mutate
    Zotero; POSTs act only on a paper's own conversion or Raw/Canvas attachments without
-   erasing files ([Bridge contract](docs/ARCHITECTURE.md#bridge-contract)). Rendering,
+   erasing files, except `POST /items`, which only adds a paper by identifier
+   ([Bridge contract](docs/ARCHITECTURE.md#bridge-contract)). Rendering,
    indexing, or opening panes never triggers provider traffic, runtime startup, or
    conversion unless explicitly requested (e.g. `fetch=1`).
 6. **The runtime is separate and talks only through `/api/v1`.** The add-on imports no

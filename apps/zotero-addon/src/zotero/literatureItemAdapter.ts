@@ -7,10 +7,13 @@
  * selected library.
  */
 
+import { S2_ID_FIELD } from "../modules/itemIdentifiers";
 import { type PaperIdentifiers, saveByIdentifier } from "./identifierTranslation";
 
 export interface DiscoveredPaper {
   identifiers: PaperIdentifiers;
+  /** Kept in Extra when the item is built from provider metadata. */
+  semanticScholarPaperId?: string;
   title: string;
   authors: string[];
   year?: string;
@@ -56,14 +59,27 @@ function creators(authors: string[]) {
   });
 }
 
+/**
+ * Identifiers with no native field on a provider-built item, as Extra lines
+ * `readItemPaperIdentifiers` reads back, so the next import finds this item.
+ */
+function identifierExtra(paper: DiscoveredPaper): string {
+  return [
+    paper.identifiers.arXiv ? `arXiv: ${paper.identifiers.arXiv}` : "",
+    paper.semanticScholarPaperId ? `${S2_ID_FIELD}: ${paper.semanticScholarPaperId}` : "",
+  ].filter(Boolean).join("\n");
+}
+
 export async function createDiscoveredPaper(
   destination: PaperDestination,
   paper: DiscoveredPaper,
+  options: { saveAttachments?: boolean } = {},
 ): Promise<Zotero.Item> {
   try {
     const translated = await saveByIdentifier(paper.identifiers, {
       libraryID: destination.libraryID,
       collections: destination.collectionIDs,
+      saveAttachments: options.saveAttachments,
     });
     if (translated) { return translated; }
   } catch (error) {
@@ -85,6 +101,8 @@ export async function createDiscoveredPaper(
     try { item.setField("DOI", paper.identifiers.DOI); } catch { /* unsupported item type */ }
   }
   if (paper.abstract) { item.setField("abstractNote", paper.abstract); }
+  const extra = identifierExtra(paper);
+  if (extra) { item.setField("extra", extra); }
   if (paper.authors.length) { item.setCreators(creators(paper.authors)); }
   await item.saveTx();
   for (const collectionID of destination.collectionIDs) {

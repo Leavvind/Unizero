@@ -13,6 +13,8 @@ used by Obsidian and the MCP server, and the client for the local paper runtime.
   linkable Markdown/Canvas attachments, cached relations + excerpts, citekeys, and running
   runtime templates; non-destructive POSTs for conversion and a paper's own Raw / Canvas
   attachments.
+- Explicit online search (`GET /discover`) and adding one paper by DOI / arXiv / S2 ID
+  (`POST /items`), which returns the existing item instead of creating a duplicate.
 - Contract and endpoint table: [Bridge contract](../../docs/ARCHITECTURE.md#bridge-contract).
 
 **Literature data & UniConnection**
@@ -31,6 +33,13 @@ used by Obsidian and the MCP server, and the client for the local paper runtime.
   References / Citations and the library Relation list (cache only until **Fetch**).
   A mention's **Canvas** button opens the Canvas in Obsidian with that card selected;
   **Raw** opens the Raw in Obsidian at the mention's line.
+- **UniZero item-pane section** (`src/ui/paperSection.ts`, in the library and reader
+  sidebars): the selected paper's **Raw** (opens in Obsidian; **Convert** with the default
+  template when the paper has a PDF and no Raw yet) and **Canvas** (opens in Obsidian;
+  **+ Canvas** creates an empty one first) — Shift-click opens either with Zotero instead —
+  plus **Forward links** (papers its Raw / Canvas link to) and **Backward links** (papers
+  whose Raw / Canvas link to it, and Vault notes). A paper row unfolds to its passages
+  with PDF and Raw / Canvas buttons; double-click opens its Uniconnection page.
 - Durable Paper catalog (`src/projects/`): [Paper catalog](../../docs/ARCHITECTURE.md#paper-catalog).
 
 **Conversion and annotations**

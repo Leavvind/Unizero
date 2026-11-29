@@ -50,6 +50,12 @@ running Zotero; open host checks live in
     in Chinese IMEs) continues to headings or blocks.
   - `-@` inserts the same link with the title `"nocite"`: it opens as usual and renders
     as a grey dashed tag, but counts as no reference, citation, or backlink.
+  - **Search online for “…”** (or **Look up DOI / arXiv …**) asks Zotero's providers once,
+    only when chosen. A result already in the library links directly; any other opens
+    **Add to Zotero?** with a destination (in a Zotero Raw or Canvas, that paper's
+    collections first, with **Index Zotero documents** on; otherwise the **Online import**
+    default) and is linked after Zotero adds it. **Cancel** inserts nothing. **Download
+    PDFs on import** controls the open-access PDF.
 - **Search the Zotero library** (modal command): `↵` Item pane, `Mod+↵` PDF, `Shift+↵`
   Raw (offers conversion if missing), `Alt+↵` Canvas, plus row action buttons.
 - **Link styling:** violet badge for paper links, teal dotted underline for Vault links,

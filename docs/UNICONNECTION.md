@@ -14,11 +14,12 @@
 | 链接角色模型与证据单元（§1–§2） | 在用 | `packages/links`（`roles.ts`、`documentLinks.ts`） |
 | Obsidian Paper pane 派生关系（§4.2） | 在用 | `apps/obsidian-plugin/src/paperRelations.ts`、`detailView.ts` |
 | Zotero 侧链接索引与 Uniconnection 标签页（§3、§4.1） | 在用 | `src/modules/paperLinkIndex.ts`、`src/zotero/paperLinkSources.ts`、`src/ui/unizeroHome*.ts` |
+| Zotero 条目面板 UniZero 区块（§4.1） | 在用 | `src/ui/paperSection*.ts` |
 | Vault 笔记提及推送至 Zotero（§3 第 4 条） | 在用 | 插件 `src/vaultMentionSync.ts`；add-on `src/modules/vaultMentionIndex.ts`、`src/zotero/vaultMentionStore.ts`、`POST /vault-mentions` |
 | 书目反向索引与文献耦合（§5） | 在用 | `src/modules/uniConnection.ts`、`uniConnectionSync.ts`、`src/modules/views.ts` |
-| 引用摘句存储、索引与 bridge 字段（§6） | 在用（无 Zotero 界面） | `src/zotero/excerptNote*.ts`、`src/server/`；条目面板与 full 窗口已退役 |
+| 引用摘句存储、索引与 bridge 字段（§6） | 在用（无 Zotero 界面） | `src/zotero/excerptNote*.ts`、`src/server/`；旧条目面板区块与 full 窗口已退役 |
 | Obsidian 展示引用摘句 | 未做 | [ROADMAP.md](ROADMAP.md#citation-excerpts) |
-| `@` 在线搜索与入库（§7） | 未做 | [ROADMAP.md](ROADMAP.md#uniconnection)，依赖新的桥接写契约 |
+| `@` 在线搜索与入库（§7） | 在用（未经宿主验收） | add-on `src/modules/paperDiscovery.ts`、`src/zotero/paperImport.ts`、`GET /discover`、`POST /items`；插件 `src/suggest.ts`、`src/onlineImport.ts`、`src/importModal.ts` |
 
 ## 1. 链接角色模型
 
@@ -70,7 +71,7 @@
    - **时机**：Vault 索引完成一轮（`complete` 或 `partial`）后，索引变动停止 5 秒再发；与上次已发内容相同则不发；网络失败或 add-on 未宣告 `vault-mentions` 能力时 60 秒后重试；被 Zotero 以 4xx 拒收的快照原样重发必然再失败，内容（或端点、Vault 身份与名称）变化前不再发送。设置项 **Show Vault notes in Zotero**（默认开）可关闭，关闭后每次会话发一次空快照清除 Zotero 中本 Vault 的记录（失败不定时重试）。Vault 换了新 `vaultID` 时先为旧 ID 发空快照，避免残留；只改 Vault 名称也会重发。
    - **Zotero 侧存储**：按 `vaultID` 整份替换，空快照即删除该 Vault 的提及（状态栏不再列出），格式错误或超限整份拒绝（400），PDF 锚点只保留严格匹配 `open-pdf` 形态的。每个发过快照的 Vault（含空快照）另记为“最近上报者”（`vaultID`、名称、接收时间），供 Raw / Canvas 按钮选 Vault。快照与上报者记录缓存在 `<dataDir>/unizero/vault-mentions.json`，属派生缓存：删除后等下次推送重建；Obsidian 关闭时显示最后一次快照，状态栏标出同步时间。不触碰任何 Zotero 条目。
    - **打开**：路径只作标签和回传地址，Zotero 从不读取。Zotero 只显示笔记名与提及次数，不显示单元原文：原文只用于栏内搜索匹配（`searchText`）；点击笔记行调用 `obsidian://unizero?vault=…&vaultID=…&file=…&line=…&node=…`（Vault 内相对路径用 `file`，因为 Obsidian 自己把 `path` 当作绝对文件系统路径来选 Vault）；插件核对 `vaultID` 与路径确为本 Vault 的笔记后，在首处提及的行或卡片打开，否则提示而不猜测。
-5. **写入只在 Obsidian。** 不提供“在 Zotero 中拖高亮写入 Canvas”：Obsidian 打开同一 Canvas 时两边会互相覆盖。Zotero 侧在 Uniconnection 中的唯一写操作是 `+ Canvas` 新建空 Canvas（`ensureCanvasAttachment`）。
+5. **写入只在 Obsidian。** 不提供“在 Zotero 中拖高亮写入 Canvas”：Obsidian 打开同一 Canvas 时两边会互相覆盖。Zotero 侧在 Uniconnection 与条目面板区块中的写操作只有 `+ Canvas` 新建空 Canvas（`ensureCanvasAttachment`），以及条目面板区块的 **Convert**（用默认模板转换出 Raw）。
 
 ## 4. 界面与宿主边界
 
@@ -79,7 +80,12 @@
 实现位于 `src/ui/unizeroHome.ts`、`unizeroHomeModel.ts`、`src/zotero/uniConnectionActivity.ts`、`src/zotero/pdfAnchors.ts`：
 
 - **显示名与稳定标识**：原 Unizero Home 显示名改为 **Uniconnection**（工具栏按钮打开总览，条目右键菜单 **Show in Uniconnection** 直接打开论文页）；内部 tab 类型 `unizeroHome`（不能含 `-`，Zotero 会按连字符切分类型）、偏好键与 feature ID `literature.relations` 保持不变（[AGENTS.md](../AGENTS.md#stable-state)）。会话恢复包装（`Zotero_Tabs.getState` 剔除本标签）与多工具栏约束见 [ARCHITECTURE.md](ARCHITECTURE.md#host-surface-uniconnection)。
-- **退役旧表面**：条目面板的 UniConnection sidebar 与独立的 `UniConnection full` 窗口已退役（原用于与 PDF 并排拖放摘句，写入移至 Obsidian 后不再需要）。
+- **退役旧表面**：条目面板中旧的 UniConnection sidebar（数据源 References / Citations 与拖放摘句）与独立的 `UniConnection full` 窗口已退役（写入移至 Obsidian 后不再需要）。
+- **条目面板 UniZero 区块**（`src/ui/paperSection.ts`、`paperSectionModel.ts`）：文库与阅读器侧栏中显示所选论文的
+  - **Raw**：有 Raw 时在 Obsidian 中打开（`obsidian://unizero?…&raw=<附件键>`）；没有 Raw 而有 PDF 时显示 **Convert**，用默认模板转换（打开 UniZero 面板跟踪任务，完成前显示 “Converting…”）。
+  - **Canvas**：有则在 Obsidian 中打开；没有则 **+ Canvas** 先新建空 Canvas 再打开。两个按钮按住 Shift 点击改用 Zotero 自身的打开方式。另有 **Uniconnection**（打开论文页）与 **↻**（重读文件）。
+  - **Forward links**（本论文 Raw / Canvas 链接到的论文）与 **Backward links**（Raw / Canvas 链接到本论文的其他论文，及 Vault 笔记）：论文行单击展开单元原文与 PDF / Raw / Canvas 按钮，双击打开其 Uniconnection 论文页；Vault 笔记行单击在首处提及打开。折叠时标题摘要为 `→ 出链数 · ← 入链数`。
+  - 渲染只读本地状态：刷新与 Uniconnection 共用的论文链接索引（2 秒内的上一轮直接复用，未变文件不重读）与 Vault 快照；不请求数据源、不启动运行时。
 - **总览双栏与活动信号**：左栏（References）按最近活动列出正在处理的论文及其提及的对端；右栏（Citations）列出被提及的论文及提及方。活动时间只取两类本地信号：所在 Raw / Canvas 文件的修改时间（文件无段落级时间）与附件批注最新 `dateAdded`（单条按库聚合 SQL 查询，不逐条加载批注条目）；不再计入普通笔记编辑与 References 载入。
 - **单标签内论文页**：双击论文标题或点击相关论文在同一标签页内进入专属页，**Back** 逐级返回直至总览（切换文库或分类回到总览），不为每篇论文新开 Zotero 标签以免放大会话恢复问题。
   - **References / Citations**：展示单元原文、PDF 按钮与 Raw / Canvas 按钮。Canvas 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&canvas=<附件键>&node=<卡片 ID>`，Raw 按钮调用 `obsidian://unizero?vault=…&libraryID=…&itemKey=…&raw=<附件键>&line=<行号，0 起>`（该单元中首个指向这篇论文的链接所在行，多行段落中不一定是单元起始行），都只带 Zotero 标识，插件经 `/artifacts` 取得文件（须为该论文的 `canvas` / `raw` 附件），以 `file:` 外部文件打开并选中卡片（或连线）或跳到该行（`vault` 取最近上报的 Vault，含只发过空快照的，见 §3 第 4 条；从未上报时缺省，由 Obsidian 选择）。
@@ -159,15 +165,27 @@ excerptedBy:  Map<ScopedItemKey /* cited */, Set<number /* note itemID */>>;
 - **索引边界**：`uniConnectionSync` 监听笔记增删改与标签变动；被引条目 B 被删或进回收站时 `excerptsFrom(A)` 标 `missing: true` 保留展示；只剩 `<h2>` 标题的空节不进 `excerptsFrom` / `excerptsAbout`，但 `relationsOf` 仍计入引用关系。
 - **Bridge 输出**：`GET /relations` 附带可选字段 `excerpts`（ping 能力 `excerpts`），`loaded: false` 时照常返回，读取异常时省略该字段而不影响主响应。跳转链接 `zotero://open-pdf/…` 的 `page` 参数只取物理页 `pageIndex`；仅有印刷页码 `pageLabel` 时只带 `annotation`。
 
-## 7. 未完成扩展
+## 7. `@` 在线搜索与入库
 
-**库外论文 `@` 在线搜索与入库**（[ROADMAP.md](ROADMAP.md#uniconnection)）：
+库外论文经 `@` 在线搜索并入库（宿主验收见 [UNIZERO_LINKS_DESIGN.md](UNIZERO_LINKS_DESIGN.md#宿主验收记录)）：
 
-- 本地结果优先；`@` 列表末行为“在线搜索 …”，只有用户显式选中才请求数据源，不随按键请求。
-- 搜索与入库由 Zotero add-on 执行，需要新的桥接写接口（如 `POST /items`，按 DOI / arXiv / S2 ID 导入），通过 `GET /ping` `capabilities` 宣告；落地时需同步更新 [ARCHITECTURE.md](ARCHITECTURE.md#bridge-contract) 中“POST 只作用于论文自己的转换与 Raw / Canvas”的约定及 MCP 客户端。
-- 入库前按 DOI 等标识查重；已存在则直接链接现有条目，不建重复条目。
-- 目标库：写在论文 A 的 Raw / Canvas 中时默认 A 所在库；写在 Vault 笔记中时用设置的默认库 / 分类。
-- 确认框：**Yes** → 建条目并插入链接；**Cancel** → 不插入任何内容，也不渲染。
+搜索与入库都由 Zotero add-on 执行（复用 Uniconnection “+” 的查重与 `createDiscoveredPaper`）；Obsidian 只调桥接。MCP 不在本项范围内：新增端点不改变已有字段，MCP 客户端无需改动。
+
+- **`GET /discover?q=&limit=`**（能力 `discover`）：只读，不改 Zotero；调用即视为显式请求，才访问数据源。
+  - 查询本身是 DOI、arXiv ID 或 S2 ID（含论文页 URL）时按标识精确解析，否则用 Semantic Scholar 相关度搜索。
+  - 文本搜索：Semantic Scholar 失败（限流、不可达）或无结果时改用 OpenAlex；两者都失败返回 502，与“没找到”区分。标识查询：先 S2，S2 不认识的 DOI / arXiv 再用 Zotero 标识符 translator 预览。
+  - 每个候选含 `title`、`authors`、`year`、`venue`、`doi`、`arxiv`、`semanticScholarPaperId`、`source`、`importable`（有可入库标识）与 `inLibrary`（为真时带 `libraryID` + `itemKey`；仅在请求带 `libraryID` 时查该库）。
+- **`POST /items`**（能力 `import`）：请求体只含 `libraryID`、可选 `collectionKey` 或 `besideItemKey`（归入该条目的分类）与 `attachments`（默认 `true`），以及 `doi` / `arxiv` / `semanticScholarPaperId`；其他字段整体拒绝（400）。返回 `{ libraryID, itemKey, title, created }`（新建 201，已存在 200）。
+  - 不接受客户端元数据：元数据由 add-on 按标识重新解析（Zotero 自带的标识符导入优先，失败再用数据源记录，并把 arXiv / S2 ID 写入 Extra 供下次查重），因此桥接仍不写入调用方提供的任意内容。没有 DOI / arXiv / S2 标识的候选不可入库；无从解析时返回 502 且不建条目，绝不建无标题占位条目。
+  - 同一库同一论文的并发请求合并为一次。
+  - 服务端查重为准：任一标识（DOI / arXiv / S2，不只首个）或规范化标题命中即返回现有条目（`created: false`），可安全重试。
+  - 目标库须存在且可写，`collectionKey` 须属于该库；绝不回退到个人库。
+  - 只新建条目，不修改、不删除已有条目；按 Zotero“按标识符添加”的行为附带下载开放获取 PDF。
+- **Obsidian `@`**：本地结果优先；切换行之前加一行 **Search online for “…”**（查询为 DOI 时为 **Look up DOI …**），只有选中该行才发一次 `GET /discover`，不随按键请求；结果替换列表并标出 `In library` / `Online`，继续编辑查询则回到本地结果。
+  - 选中已在库的候选：直接插入链接并提示。
+  - 选中库外候选：确认框显示标题、作者、年份、标识与目标库 / 分类（可改）。**Yes** → `POST /items` 后插入链接；**Cancel** → 不插入任何内容。插入前核对输入文本仍在原位。
+  - 目标：写在论文 A 的 Raw / Canvas 中时首选 “With A (its collections)”（`besideItemKey`；A 由已开启的 **Index Zotero documents** 索引按文件路径对应到 `/link-sources` 记录，未开启时退回默认）；写在 Vault 笔记中时用设置 **Online import → Default destination**（默认为 Zotero 列出的第一个库）。设置 **Download PDFs on import** 可关闭入库时下载 PDF。
+  - 无标识的结果标为 `Online · no identifier`，选中只提示不能入库。
 
 ## 8. 全局不变量
 

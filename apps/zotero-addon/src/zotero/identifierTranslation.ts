@@ -57,11 +57,12 @@ async function identifierSearch(identifiers: PaperIdentifiers): Promise<any | un
 /** Translate and save a new item, exactly as "Add Item by Identifier" does. */
 export async function saveByIdentifier(
   identifiers: PaperIdentifiers,
-  options: { libraryID: number; collections: number[] },
+  options: { libraryID: number; collections: number[]; saveAttachments?: boolean },
 ): Promise<Zotero.Item | undefined> {
   const translate = await identifierSearch(identifiers);
   if (!translate) { return; }
-  return (await translate.translate({ ...options, saveAttachments: true }))[0];
+  const { saveAttachments = true, ...destination } = options;
+  return (await translate.translate({ ...destination, saveAttachments }))[0];
 }
 
 /** Translate without saving: the record Zotero would create, as item JSON. */

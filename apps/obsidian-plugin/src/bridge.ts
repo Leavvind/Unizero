@@ -105,6 +105,50 @@ export interface BridgeSuggestion {
   year?: string;
 }
 
+/** One `GET /discover` result: a paper found online, perhaps already in the library. */
+export interface BridgeDiscoveredPaper {
+  title: string;
+  authors: string[];
+  year?: string;
+  venue?: string;
+  url?: string;
+  doi?: string;
+  arxiv?: string;
+  semanticScholarPaperId?: string;
+  citationCount?: number;
+  source: "semanticscholar" | "openalex" | "zotero";
+  /** Whether `POST /items` can add it: it carries a DOI, arXiv ID, or S2 ID. */
+  importable: boolean;
+  /** Checked only in the library the request named. */
+  inLibrary: boolean;
+  libraryID?: number;
+  itemKey?: string;
+}
+
+export interface BridgeDiscovery {
+  query: string;
+  kind: "doi" | "arxiv" | "s2" | "text";
+  source?: BridgeDiscoveredPaper["source"];
+  items: BridgeDiscoveredPaper[];
+}
+
+/** Where `POST /items` files a new paper. */
+export interface ImportDestination {
+  libraryID: number;
+  /** A collection of that library; omitted for the library root. */
+  collectionKey?: string;
+  /** Instead of a collection: file it with this item's collections. */
+  besideItemKey?: string;
+}
+
+export interface BridgeImportedPaper {
+  libraryID: number;
+  itemKey: string;
+  title: string;
+  /** False when the library already held the paper and nothing was created. */
+  created: boolean;
+}
+
 export interface BridgePing {
   product: string;
   addonVersion: string;
@@ -386,6 +430,40 @@ export class UnizeroBridge {
    */
   vaultMentions(snapshot: VaultMentionSnapshot): Promise<{ vaultID: string; mentions: number }> {
     return this.request("POST", "vault-mentions", {}, snapshot);
+  }
+
+  /**
+   * Search providers for papers outside the library (`discover` capability).
+   * This is provider traffic, so it is called only for an explicit request,
+   * never per keystroke. With `libraryID`, results say whether it holds them.
+   */
+  discover(query: string, options: { libraryID?: number; limit?: number } = {}): Promise<BridgeDiscovery> {
+    return this.get<BridgeDiscovery>("discover", {
+      q: query,
+      libraryID: options.libraryID === undefined ? undefined : String(options.libraryID),
+      limit: options.limit === undefined ? undefined : String(options.limit),
+    });
+  }
+
+  /**
+   * Add one paper to Zotero by identifier (`import` capability), or get the item
+   * that already holds it. Zotero resolves the metadata itself; only identifiers
+   * and the destination are sent.
+   */
+  importPaper(
+    paper: Pick<BridgeDiscoveredPaper, "doi" | "arxiv" | "semanticScholarPaperId">,
+    destination: ImportDestination,
+    options: { attachments?: boolean } = {},
+  ): Promise<BridgeImportedPaper> {
+    return this.request<BridgeImportedPaper>("POST", "items", {}, {
+      libraryID: destination.libraryID,
+      collectionKey: destination.collectionKey || undefined,
+      besideItemKey: destination.collectionKey ? undefined : destination.besideItemKey || undefined,
+      doi: paper.doi || undefined,
+      arxiv: paper.arxiv || undefined,
+      semanticScholarPaperId: paper.semanticScholarPaperId || undefined,
+      attachments: options.attachments,
+    });
   }
 
   /**
