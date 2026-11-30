@@ -15,6 +15,8 @@ import { linkSourceLibraries, listLinkSources, type LinkSource } from "./linkSou
 
 /** Files parsed between two yields to the event loop. */
 const READS_PER_SLICE = 8;
+/** Files stat'ed at once while looking for changed ones. */
+const STATS_PER_SLICE = 16;
 
 export interface PaperLinkRefresh {
   /** Raw and Canvas attachments found. */
@@ -78,10 +80,10 @@ class PaperLinks {
     const listed = await listLinkSources(linkSourceLibraries());
     const report: PaperLinkRefresh = { sources: 0, read: 0, unavailable: 0, failed: 0 };
     const keep = new Set<string>();
+    const present: Array<{ source: LinkSource & { path: string }; note: PaperNote }> = [];
     for (const source of listed) {
       const note = paperNote(source);
       if (!note) { continue; }
-      if (generation !== this.generation) { return report; }
       report.sources += 1;
       if (!source.available || !source.path) {
         // Its links are unknown here; it is not listed, so it holds none.
@@ -89,30 +91,35 @@ class PaperLinks {
         continue;
       }
       keep.add(sourceKey(note));
-      let fingerprint: string;
-      let time: number | undefined;
-      try {
-        const stat = await IOUtils.stat(source.path);
-        time = Number(stat.lastModified) || undefined;
-        fingerprint = `${source.version}|${stat.size}|${stat.lastModified}`;
-      } catch (error) {
-        if (generation !== this.generation) { return report; }
-        this.index.fail(note, String((error as Error)?.message || error));
-        continue;
-      }
+      present.push({ source: source as LinkSource & { path: string }, note });
+    }
+    // Most files are unchanged, so the stats dominate a refresh: run them in parallel slices.
+    for (let start = 0; start < present.length; start += STATS_PER_SLICE) {
       if (generation !== this.generation) { return report; }
-      if (this.index.fingerprint(note) === fingerprint) { continue; }
-      try {
-        const text = String(await IOUtils.readUTF8(source.path));
+      const slice = present.slice(start, start + STATS_PER_SLICE);
+      const stats = await Promise.allSettled(slice.map(({ source }) => IOUtils.stat(source.path)));
+      for (const [index, { source, note }] of slice.entries()) {
         if (generation !== this.generation) { return report; }
-        const links = source.format === "canvas" ? scanCanvasLinks(text) : scanDocumentLinks(text);
-        this.index.put(note, fingerprint, links, time);
-      } catch (error) {
-        if (generation !== this.generation) { return report; }
-        this.index.fail(note, String((error as Error)?.message || error));
+        const stat = stats[index];
+        if (stat.status === "rejected") {
+          this.index.fail(note, String((stat.reason as Error)?.message || stat.reason));
+          continue;
+        }
+        const time = Number(stat.value.lastModified) || undefined;
+        const fingerprint = `${source.version}|${stat.value.size}|${stat.value.lastModified}`;
+        if (this.index.fingerprint(note) === fingerprint) { continue; }
+        try {
+          const text = String(await IOUtils.readUTF8(source.path));
+          if (generation !== this.generation) { return report; }
+          const links = source.format === "canvas" ? scanCanvasLinks(text) : scanDocumentLinks(text);
+          this.index.put(note, fingerprint, links, time);
+        } catch (error) {
+          if (generation !== this.generation) { return report; }
+          this.index.fail(note, String((error as Error)?.message || error));
+        }
+        report.read += 1;
+        if (report.read % READS_PER_SLICE === 0) { await pause(); }
       }
-      report.read += 1;
-      if (report.read % READS_PER_SLICE === 0) { await pause(); }
     }
     if (generation !== this.generation) { return report; }
     this.index.retain(keep);

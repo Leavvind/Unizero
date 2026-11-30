@@ -4,57 +4,22 @@ The Zotero backend for UniZero: owns Zotero lifecycle, preferences, scholarly-pr
 access, item and attachment mutations, the derived relation index, the localhost bridge
 used by Obsidian and the MCP server, and the client for the local paper runtime.
 
-## Capabilities
+## Architecture
 
-**Bridge (`src/server/`)**
+| Layer | Path | Role |
+| --- | --- | --- |
+| Lifecycle | `src/addon.ts`, `src/hooks.ts`, `src/core/` | Startup / shutdown, per-window load and unload, feature registry |
+| Features | `src/features/` | Conversion and annotation pipelines |
+| Providers and caches | `src/modules/` | Scholarly providers, reference cache shards, relation index (`uniConnection.ts`) |
+| Zotero adapters | `src/zotero/` | Every Zotero item / attachment mutation; artifact identity by `unizero:<kind>` tag |
+| Paper catalog, project canvases | `src/projects/` | Durable user data under the Zotero data directory |
+| Bridge | `src/server/` | `/unizero/v1/*` for Obsidian and MCP ([Bridge contract](../../docs/ARCHITECTURE.md#bridge-contract)) |
+| Runtime client | `src/runtime-client/` | `/api/v1` client and launcher for `services/paper-runtime` |
+| UI | `src/ui/`, `addon/` | Panel, menus, item-pane section, Uniconnection tab ([UNICONNECTION.md](../../docs/UNICONNECTION.md)) |
 
-- Loopback endpoints under `/unizero/v1/*` on Zotero’s HTTP server.
-- Read-only discovery for libraries, collections, papers, PDFs, `unizero:<kind>` and
-  linkable Markdown/Canvas attachments, cached relations + excerpts, citekeys, and running
-  runtime templates; non-destructive POSTs for conversion and a paper's own Raw / Canvas
-  attachments.
-- Explicit online search (`GET /discover`) and adding one paper by DOI / arXiv / S2 ID
-  (`POST /items`), which returns the existing item instead of creating a duplicate.
-- Contract and endpoint table: [Bridge contract](../../docs/ARCHITECTURE.md#bridge-contract).
-
-**Literature data & UniConnection**
-
-- Metadata candidate lookup and identifier updates.
-- **Uniconnection** (`src/ui/unizeroHome.ts`, items toolbar button or the item menu's
-  **Show in Uniconnection**): a main-window tab of paper-to-paper relations taken from the
-  `unizero://paper/…` links written in papers' Raw and Canvas (read when the tab opens or
-  reloads; `src/zotero/paperLinkSources.ts`; render-only `"nocite"` links are skipped). The overview pairs papers worked on (left)
-  with papers they mention (right); each mention shows its paragraph, a PDF button for any
-  `zotero://open-pdf` link in it, and the Raw or Canvas holding it. Citations also list
-  the Obsidian Vault notes that mention a paper, as the plugin last reported them
-  (`POST /vault-mentions`; the status line shows when), by name only: clicking one opens
-  the note in Obsidian at its first mention. Double-click a paper
-  for its page: References, Citations, and a folded **Bibliography** of provider
-  References / Citations and the library Relation list (cache only until **Fetch**).
-  A mention's **Canvas** button opens the Canvas in Obsidian with that card selected;
-  **Raw** opens the Raw in Obsidian at the mention's line.
-- **UniZero item-pane section** (`src/ui/paperSection.ts`, in the library and reader
-  sidebars): the selected paper's **Raw** (opens in Obsidian; **Convert** with the default
-  template when the paper has a PDF and no Raw yet) and **Canvas** (opens in Obsidian;
-  **+ Canvas** creates an empty one first) — Shift-click opens either with Zotero instead —
-  plus **Forward links** (papers its Raw / Canvas link to) and **Backward links** (papers
-  whose Raw / Canvas link to it, and Vault notes). A paper row unfolds to its passages
-  with PDF and Raw / Canvas buttons; double-click opens its Uniconnection page.
-- Durable Paper catalog (`src/projects/`): [Paper catalog](../../docs/ARCHITECTURE.md#paper-catalog).
-
-**Conversion and annotations**
-
-- PDF and EPUB conversion commands (`conversion.defaultTemplate`, default `Journal Papers`;
-  use `Books EPUB` for EPUBs) and `ZoMiner References` (`unizero:references`) extraction.
-- **Raw** (`unizero:raw`, user-edited working copy, created once and never overwritten)
-  and **Raw Backup** (`unizero:raw-backup`, replaced on each conversion), with sibling
-  `attachments/` images — one pair per PDF when a paper has supplements.
-- Annotation export, vault Markdown injection, and runtime job/template management.
-
-Document conversion and annotation injection require `services/paper-runtime`; everything
-else runs inside Zotero alone.
-
-Where files live and how external dialogs (`addon/chrome/content/`) are wired:
+Document conversion and annotation injection need `services/paper-runtime`; everything
+else runs inside Zotero alone. File placement and how external dialogs
+(`addon/chrome/content/`) are wired:
 [PROJECT_STRUCTURE.md](../../docs/PROJECT_STRUCTURE.md#zotero-data-plane-bridge-and-runtime)
 and [Zotero constraints](../../AGENTS.md#zotero-constraints).
 

@@ -73,8 +73,6 @@ import { vaultMentions } from "../zotero/vaultMentionStore";
 import { resolveLibraryMembership } from "../modules/literatureRelations";
 import {
   candidateBaseInfo,
-  DISCOVER_LIMIT_DEFAULT,
-  DISCOVER_LIMIT_MAX,
   discoverPapers,
   DiscoveryRequestError,
   DiscoveryUnavailableError,
@@ -648,14 +646,10 @@ async function handleDiscover(query: RequestQuery): Promise<BridgeResponse> {
   if (query.libraryID !== undefined && (libraryID === undefined || !Zotero.Libraries.get(libraryID))) {
     return failure(404, `no library ${query.libraryID}`);
   }
-  const requested = Number(query.limit);
-  const limit = Number.isInteger(requested) && requested > 0
-    ? Math.min(requested, DISCOVER_LIMIT_MAX)
-    : DISCOVER_LIMIT_DEFAULT;
-
   let result;
   try {
-    result = await discoverPapers(parsed, limit, discoveryProviders);
+    // discoverPapers clamps the limit and falls back to its default.
+    result = await discoverPapers(parsed, Number(query.limit), discoveryProviders);
   } catch (error) {
     if (error instanceof DiscoveryUnavailableError) { return failure(502, error.message); }
     throw error;

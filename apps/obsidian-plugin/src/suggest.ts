@@ -106,7 +106,8 @@ type Suggestion = { kind: "switch"; to: "vault" | "zotero"; query: string }
   | { kind: "paper"; paper: BridgeSuggestion } | { kind: "note"; note: NoteIdentity }
   /** Starts one online search for the query; only choosing it reaches the providers. */
   | { kind: "online"; query: string }
-  | { kind: "found"; paper: BridgeDiscoveredPaper }
+  /** `target` is where the search found import destinations, reused when this row is picked. */
+  | { kind: "found"; paper: BridgeDiscoveredPaper; target?: ImportTarget }
   /** A line that only informs: searching, no results, or why the search failed. */
   | { kind: "status"; text: string };
 /** Rows that act on a key press rather than taking `#`, `^`, Tab or Shift-Enter. */
@@ -227,7 +228,7 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
   }
   private async pick(suggestion: Suggestion, next: Continue, context: EditorSuggestContext): Promise<void> {
     if (suggestion.kind === "paper" || suggestion.kind === "note") { return this.insert(suggestion, next, context); }
-    if (suggestion.kind === "found") { return this.importFound(suggestion.paper, next, context); }
+    if (suggestion.kind === "found") { return this.importFound(suggestion.paper, next, context, suggestion.target); }
   }
   /** One `GET /discover` for the query, shown in place of the local results. */
   private async searchOnline(query: string): Promise<void> {
@@ -244,7 +245,7 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
       const target = await this.importTarget(file);
       const result = await this.plugin.bridge.discover(query, { libraryID: target.libraryID, limit: ONLINE_LIMIT });
       rows = result.items.length
-        ? result.items.map((paper): Suggestion => ({ kind: "found", paper }))
+        ? result.items.map((paper): Suggestion => ({ kind: "found", paper, target }))
         : [{ kind: "status", text: `No online results for “${query}”.` }];
     } catch (error) {
       rows = [{ kind: "status", text: onlineFailure(error, query) }];
@@ -272,7 +273,7 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
     return { libraryID: suggested?.destination.libraryID ?? initial?.libraryID, destinations, initial, suggested };
   }
   /** Links a found paper, first adding it to Zotero after the user confirms. */
-  private async importFound(paper: BridgeDiscoveredPaper, next: Continue, context: EditorSuggestContext): Promise<void> {
+  private async importFound(paper: BridgeDiscoveredPaper, next: Continue, context: EditorSuggestContext, known?: ImportTarget): Promise<void> {
     if (paper.inLibrary && paper.libraryID !== undefined && paper.itemKey) {
       return this.insert({ kind: "paper", paper: { citekey: "", libraryID: paper.libraryID, itemKey: paper.itemKey, title: paper.title, authors: paper.authors, year: paper.year } }, next, context);
     }
@@ -283,7 +284,8 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
     const typed = editor.getRange(start, end);
     this.close();
     try {
-      const target = await this.importTarget(file);
+      // The search already listed the destinations; ask Zotero again only when it could not.
+      const target = known?.destinations.length ? known : await this.importTarget(file);
       if (!target.destinations.length && !target.initial && !target.suggested) {
         new Notice("Zotero lists no library to add the paper to."); return;
       }

@@ -49,6 +49,20 @@ describe("UniConnection.relationsOf (reverse citation, library-scoped)", () => {
   });
 });
 
+describe("UniConnection.libraryReferences (forward citation, library-scoped)", () => {
+  it("lists the library papers in a paper's cached References", async () => {
+    const { uc, A, B, D } = sampleLibrary();
+    expect(await uc.libraryReferences(A)).toEqual({ loaded: true, cited: ["1:B", "1:C"] });
+    expect(await uc.libraryReferences(B)).toEqual({ loaded: true, cited: ["1:C"] });
+    expect(await uc.libraryReferences(D)).toEqual({ loaded: true, cited: ["1:B"] });
+  });
+
+  it("reports a paper with no References read as not loaded", async () => {
+    const { uc, E } = sampleLibrary();
+    expect(await uc.libraryReferences(E)).toEqual({ loaded: false, cited: [] });
+  });
+});
+
 describe("UniConnection.coupledWith (bibliographic coupling)", () => {
   it("counts shared references, including out-of-library endpoints", async () => {
     // B shares doi:10/c with A, and the out-of-library doi:10/x with C and D. That

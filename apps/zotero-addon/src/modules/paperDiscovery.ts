@@ -333,6 +333,32 @@ export interface DiscoveryProviders {
   translate(identifiers: { DOI?: string; arXiv?: string }): Promise<TranslatedItem | undefined>;
 }
 
+/**
+ * `lookup`, with each found value kept for `ttlMs`. A miss or failure is not
+ * kept, so a throttled provider is asked again next time.
+ */
+export function rememberLookups<T>(
+  lookup: (key: string) => Promise<T | undefined>,
+  ttlMs: number,
+  now: () => number = Date.now,
+): (key: string) => Promise<T | undefined> {
+  const known = new Map<string, { at: number; value: Promise<T | undefined> }>();
+  return (key) => {
+    const time = now();
+    for (const [each, entry] of known) {
+      if (time - entry.at > ttlMs) { known.delete(each); }
+    }
+    const hit = known.get(key);
+    if (hit) { return hit.value; }
+    const value = lookup(key);
+    const entry = { at: time, value };
+    known.set(key, entry);
+    const forget = () => { if (known.get(key) === entry) { known.delete(key); } };
+    value.then((found) => { if (found === undefined) { forget(); } }, forget);
+    return value;
+  };
+}
+
 function candidates(
   rows: unknown[],
   map: (row: any) => DiscoveredCandidate | undefined,
@@ -379,7 +405,8 @@ export async function discoverPapers(
   limit: number,
   providers: DiscoveryProviders,
 ): Promise<DiscoveryResult> {
-  const max = Math.max(1, Math.min(DISCOVER_LIMIT_MAX, Math.trunc(limit) || DISCOVER_LIMIT_DEFAULT));
+  // A missing, fractional, or non-positive limit takes the default.
+  const max = Number.isInteger(limit) && limit > 0 ? Math.min(limit, DISCOVER_LIMIT_MAX) : DISCOVER_LIMIT_DEFAULT;
   if (query.kind !== "text") {
     const candidate = await lookupCandidate(query.identifiers, providers);
     return candidate

@@ -13,6 +13,7 @@ import {
   lookupCandidate,
   parseDiscoveryQuery,
   parseImportRequest,
+  rememberLookups,
 } from "../src/modules/paperDiscovery";
 
 const S2_ID = "649def34f8be52c8b66281af98ae884c09aef38b";
@@ -217,6 +218,10 @@ describe("discoverPapers", () => {
     const p = providers();
     await discoverPapers({ kind: "text", text: "q" }, 500, p);
     expect(p.searchSemanticScholar).toHaveBeenCalledWith("q", 20);
+    for (const limit of [Number.NaN, 0, -3, 2.5]) {
+      await discoverPapers({ kind: "text", text: "q" }, limit, p);
+      expect(p.searchSemanticScholar).toHaveBeenLastCalledWith("q", 10);
+    }
   });
 
   it("treats a provider error during an exact lookup as not found", async () => {
@@ -253,5 +258,53 @@ describe("library membership", () => {
       identifiers: { doi: "10.48550/arXiv.1706.03762", arxiv: "1706.03762" },
     });
     expect((await resolveLibraryMembership(9, [info])).get(info)).toBe(arxivOnly);
+  });
+
+  it("refuses a title match an identifier contradicts", async () => {
+    const other = libraryItem(2, { title: "Attention Is All You Need", DOI: "10.9999/other" });
+    (Zotero as any).Items.getAll = async () => [other];
+    invalidateLibraryMembership(9);
+    const info = candidateBaseInfo({
+      title: "Attention is all you need", authors: [], source: "semanticscholar",
+      identifiers: { doi: "10.1234/real" },
+    });
+    expect((await resolveLibraryMembership(9, [info])).get(info)).toBeUndefined();
+  });
+
+  it("asks an import's title match to agree on the year as well", async () => {
+    const book = libraryItem(3, { title: "Deep Learning Foundations", date: "2016" });
+    (Zotero as any).Items.getAll = async () => [book];
+    invalidateLibraryMembership(9);
+    const info = candidateBaseInfo({
+      title: "Deep learning foundations", authors: [], year: "2015", source: "semanticscholar",
+      identifiers: { doi: "10.1038/nature14539" },
+    });
+    expect((await resolveLibraryMembership(9, [info])).get(info)).toBe(book);
+    expect((await resolveLibraryMembership(9, [info], { titleNeedsYear: true })).get(info)).toBeUndefined();
+    const sameYear = { ...info, year: "2016" };
+    expect((await resolveLibraryMembership(9, [sameYear], { titleNeedsYear: true })).get(sameYear)).toBe(book);
+  });
+});
+
+describe("rememberLookups", () => {
+  it("keeps found values for the TTL, never misses or failures", async () => {
+    let now = 0;
+    const lookup = vi.fn(async (key: string) => {
+      if (key === "boom") { throw new Error("down"); }
+      return key === "miss" ? undefined : key.toUpperCase();
+    });
+    const remembered = rememberLookups(lookup, 1000, () => now);
+    expect(await remembered("a")).toBe("A");
+    expect(await remembered("a")).toBe("A");
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    await remembered("miss"); await remembered("miss");
+    await expect(remembered("boom")).rejects.toThrow("down");
+    await expect(remembered("boom")).rejects.toThrow("down");
+    expect(lookup).toHaveBeenCalledTimes(5);
+
+    now = 1001;
+    await remembered("a");
+    expect(lookup).toHaveBeenCalledTimes(6);
   });
 });

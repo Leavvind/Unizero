@@ -23,7 +23,7 @@ UniZero/
 │       │   ├── core/            Feature registry and lifecycle
 │       │   ├── features/        Conversion and annotation commands
 │       │   ├── modules/         Relations, metadata, providers, cache, derived index, preferences
-│       │   ├── projects/        Paper catalog schemas and persistence
+│       │   ├── projects/        Paper catalog and project canvas schemas and persistence
 │       │   ├── runtime-client/  Runtime HTTP client and process management
 │       │   ├── server/          Bridge (Obsidian, MCP server) and citekey resolution
 │       │   ├── ui/              Menus, panel, progress, notices, Uniconnection tab
@@ -115,6 +115,7 @@ until executable code or a real schema needs it.
 | Change the derived relation index or maintenance | `apps/zotero-addon/src/modules/uniConnection.ts`, `uniConnectionSync.ts` |
 | Change the citation-excerpt note format or its writer | `apps/zotero-addon/src/zotero/excerptNoteFormat.ts`, `excerptNotes.ts` |
 | Change Paper catalog persisted shapes | `apps/zotero-addon/src/projects/` |
+| Change the Uniconnection project canvas | `apps/zotero-addon/src/ui/projectCanvas.ts`; `src/projects/projectCanvasModel.ts`, `projectCanvasStore.ts` |
 | Change cached or persisted add-on state | `apps/zotero-addon/src/modules/localStorage.ts` |
 | Change runtime HTTP behavior | schema, both contract models, client, then `api/` |
 | Change conversion orchestration or pipeline steps | `services/paper-runtime/src/unizero_runtime/application/`, `pipeline/` |

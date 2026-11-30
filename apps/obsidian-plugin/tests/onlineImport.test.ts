@@ -79,6 +79,15 @@ describe("found paper labels", () => {
     expect(onlineRowLabel("arXiv:1706.03762")).toBe("Look up arXiv arXiv:1706.03762");
     expect(onlineRowLabel("deep learning")).toBe("Search online for “deep learning”");
   });
+
+  it("labels every identifier form the add-on looks up exactly", () => {
+    expect(onlineRowLabel("hep-th/9901001")).toBe("Look up arXiv hep-th/9901001");
+    expect(onlineRowLabel("math.GT/0309136v2")).toBe("Look up arXiv math.GT/0309136v2");
+    const sha = "649def34f8be52c8b66281af98ae884c09aef38b";
+    expect(onlineRowLabel(sha)).toBe(`Look up Semantic Scholar ${sha}`);
+    expect(onlineRowLabel(`https://www.semanticscholar.org/paper/Title/${sha}`)).toBe(`Look up Semantic Scholar https://www.semanticscholar.org/paper/Title/${sha}`);
+    expect(onlineRowLabel("12345 deep nets")).toBe("Search online for “12345 deep nets”");
+  });
 });
 
 describe("bridge client", () => {

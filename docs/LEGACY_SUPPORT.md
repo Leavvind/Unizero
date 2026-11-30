@@ -31,6 +31,8 @@ Rules:
 Not every leftover belongs here. The removed Home Project View, Board and Graph left
 `<Zotero data dir>/unizero/projects/`, `unizero/graph/` and `unizero/external/` behind.
 Nothing reads them any more, so they are inert files, not compatibility paths; the add-on
-does not delete them, because Board documents were user-authored.
+does not delete them, because Board documents were user-authored. The project canvas
+(`src/projects/projectCanvasStore.ts`) uses its own `unizero/project-canvases/` directory
+and does not read or migrate old Board documents.
 
 Legal provenance is recorded separately in `NOTICE`.

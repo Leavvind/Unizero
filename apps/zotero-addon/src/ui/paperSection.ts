@@ -36,7 +36,6 @@ import { launchObsidianURL } from "../zotero/obsidianLaunch";
 import { paperLinks } from "../zotero/paperLinkSources";
 import { openPdfAnchor } from "../zotero/pdfAnchors";
 import { vaultMentions } from "../zotero/vaultMentionStore";
-import { getString } from "../utils/locale";
 import { pdfAnchorPage } from "@unizero/links";
 import { noteConversionFailure } from "./notices";
 import {
@@ -49,14 +48,20 @@ import {
   type SectionSource,
 } from "./paperSectionModel";
 import { obsidianNoteURL, obsidianSourceURL, paperCredit } from "./unizeroHomeModel";
+import { create, localizer } from "./xhtml";
+
+const t = localizer("section");
 
 const PANE_ID = "links";
 const CLASS = "unizero-section";
 const STYLE_ID = `${config.addonRef}-section-style`;
-const XHTML = "http://www.w3.org/1999/xhtml";
 const SHOWN_TABS = new Set(["library", "reader"]);
-/** Selecting papers in quick succession reuses the last pass instead of relisting every file. */
-const REFRESH_GAP_MS = 2000;
+/**
+ * Selecting papers reuses the last pass for this long instead of checking every
+ * Raw and Canvas again. Coming back to Zotero (where Obsidian's edits show up)
+ * and the toolbar's ↻ always check.
+ */
+const REFRESH_GAP_MS = 30_000;
 
 type ListKind = "forward" | "backward";
 
@@ -74,30 +79,6 @@ interface SectionState {
 export interface PaperSectionDeps {
   /** Open the paper's page in the Uniconnection tab. */
   openPaper(win: Window, item: Zotero.Item): void;
-}
-
-function t(key: string, fallback: string, args?: Record<string, unknown>): string {
-  const id = `section-${key}`;
-  let value: string | undefined;
-  try {
-    value = args ? getString(id, { args }) : getString(id);
-  } catch {
-    value = undefined;
-  }
-  if (value && !value.endsWith(id)) { return value; }
-  return fallback.replace(/\{ \$(\w+) \}/g, (_, name: string) => String(args?.[name] ?? ""));
-}
-
-function create<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const element = doc.createElementNS(XHTML, tag) as HTMLElementTagNameMap[K];
-  if (className) { element.className = className; }
-  if (text !== undefined) { element.textContent = text; }
-  return element;
 }
 
 /** The paper a selected item stands for: itself, or the parent of an attachment or note. */
@@ -124,7 +105,8 @@ function message(error: unknown): string {
 export class PaperSection {
   private paneID?: string;
   private readonly states = new Map<HTMLElement, SectionState>();
-  private readonly windows = new Set<Window>();
+  /** Each main window, with the focus listener that marks the files as possibly changed. */
+  private readonly windows = new Map<Window, (event: Event) => void>();
   private readonly converting = new Set<string>();
   private readonly creating = new Set<string>();
   private unsubscribeVault?: () => void;
@@ -135,12 +117,20 @@ export class PaperSection {
 
   /** Per main window: the stylesheet. The section itself is registered once for all windows. */
   public register(win: Window): void {
-    this.windows.add(win);
+    if (!this.windows.has(win)) {
+      const onFocus = (event: Event) => {
+        if (event.target === win || event.target === win.document) { this.filesMayHaveChanged(); }
+      };
+      win.addEventListener("focus", onFocus);
+      this.windows.set(win, onFocus);
+    }
     this.addStyle(win.document);
     this.registerSection();
   }
 
   public unregister(win: Window): void {
+    const onFocus = this.windows.get(win);
+    if (onFocus) { win.removeEventListener("focus", onFocus); }
     this.windows.delete(win);
     win.document.getElementById(STYLE_ID)?.remove();
     for (const body of [...this.states.keys()]) {
@@ -155,7 +145,7 @@ export class PaperSection {
     }
     this.unsubscribeVault?.();
     this.unsubscribeVault = undefined;
-    for (const win of [...this.windows]) { this.unregister(win); }
+    for (const win of [...this.windows.keys()]) { this.unregister(win); }
     this.states.clear();
   }
 
@@ -246,6 +236,14 @@ export class PaperSection {
     }
     if (this.states.get(body) !== state || generation !== state.generation) { return; }
     this.draw(body);
+  }
+
+  /** The files may have changed outside Zotero: the next load checks them, starting with the shown sections. */
+  private filesMayHaveChanged(): void {
+    this.lastRefresh = 0;
+    for (const [body, state] of this.states) {
+      if (state.item) { void this.load(body); }
+    }
   }
 
   private drawAll(): void {
@@ -430,6 +428,8 @@ export class PaperSection {
       this.converting.delete(key);
       this.drawItem(item);
     }
+    // A new Raw brings links of its own.
+    this.filesMayHaveChanged();
   }
 
   /** A paper's Raw or Canvas in Obsidian, at a line or card when given. The Vault is the one that reported last. */
@@ -494,8 +494,13 @@ export class PaperSection {
     }
     line.append(twisty, text, create(doc, "span", `${CLASS}__count`, `❝ ${row.count}`));
     const passages = create(doc, "div", `${CLASS}__passages`);
-    for (const each of row.passages) { passages.append(this.passage(body, state, each)); }
+    // Built on first open: a much-cited paper has many passages, and every redraw rebuilds the rows.
+    let built = false;
     const setOpen = (open: boolean) => {
+      if (open && !built) {
+        built = true;
+        for (const each of row.passages) { passages.append(this.passage(body, state, each)); }
+      }
       passages.hidden = !open;
       twisty.textContent = open ? "▾" : "▸";
       element.classList.toggle("is-open", open);

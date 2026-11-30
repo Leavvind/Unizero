@@ -476,6 +476,23 @@ export class UniConnection {
       .slice(0, safeLimit);
   }
 
+  /**
+   * Library papers in this paper's cached References: the reverse of relationsOf.
+   * `loaded` is false when no non-empty References shard has been read for it, so a
+   * caller can offer an explicit fetch. Never reaches a provider.
+   */
+  public async libraryReferences(item: Zotero.Item): Promise<{ loaded: boolean; cited: ScopedItemKey[] }> {
+    const index = await this.indexFor(item.libraryID);
+    const scopedKey = libraryItemIdentity(item);
+    const edges = index.forward.get(scopedKey);
+    if (!edges?.size) { return { loaded: index.itemsWithRefs.has(scopedKey), cited: [] }; }
+    const cited: ScopedItemKey[] = [];
+    for (const [candidate, self] of index.selfEdge) {
+      if (candidate !== scopedKey && edges.has(self) && index.items.has(candidate)) { cited.push(candidate); }
+    }
+    return { loaded: true, cited: cited.sort() };
+  }
+
   /** Current in-memory diagnostics; an unbuilt library reports an empty index. */
   public stats(libraryID: number): UniConnectionStats {
     const index = this.indexes.get(libraryID);

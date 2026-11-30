@@ -849,7 +849,7 @@ export default class Views {
       citations: candidate.citationCount,
     };
     const { libraryID } = destination;
-    const existing = (await resolveLibraryMembership(libraryID, [entry])).get(entry);
+    const existing = (await resolveLibraryMembership(libraryID, [entry], { titleNeedsYear: true })).get(entry);
     if (existing) {
       return { inLibrary: true, libraryID, itemID: existing.id };
     }

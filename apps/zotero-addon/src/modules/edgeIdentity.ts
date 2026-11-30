@@ -29,24 +29,26 @@ import { bareDOI } from "./scholarlyHttp";
  * S2-internal, so it matches only other S2-sourced records.
  */
 export function edgeIdentity(info: ItemBaseInfo | undefined): string | undefined {
-  const identifiers = info?.identifiers;
-  if (!identifiers) { return undefined; }
-
-  const doi = bareDOI(String(identifiers.DOI || "")).toLowerCase();
-  if (doi) { return `doi:${doi}`; }
-
-  const arxiv = String(identifiers.arXiv || "").trim().toLowerCase()
-    .replace(/^arxiv[:\s]*/, "")
-    .replace(/v\d+$/, "");
-  if (arxiv) { return `arxiv:${arxiv}`; }
-
-  const paperID = String(identifiers.paperID || "").trim().toLowerCase();
-  if (paperID) { return `s2:${paperID}`; }
-
   // Reference strings that never resolved to any identifier stay anonymous. They
   // are still shown and still cached; they simply cannot be an edge endpoint, and
   // inventing a title-derived key for them would silently merge distinct papers.
-  return undefined;
+  return edgeIdentities(info)[0];
+}
+
+/** Each scheme's key for a record's identifiers, normalised as {@link edgeIdentity} compares them. */
+export function identityKeys(
+  identifiers: ItemBaseInfo["identifiers"] | undefined,
+): { doi?: string; arxiv?: string; s2?: string } {
+  const doi = bareDOI(String(identifiers?.DOI || "")).toLowerCase();
+  const arxiv = String(identifiers?.arXiv || "").trim().toLowerCase()
+    .replace(/^arxiv[:\s]*/, "")
+    .replace(/v\d+$/, "");
+  const s2 = String(identifiers?.paperID || "").trim().toLowerCase();
+  return {
+    ...(doi ? { doi: `doi:${doi}` } : {}),
+    ...(arxiv ? { arxiv: `arxiv:${arxiv}` } : {}),
+    ...(s2 ? { s2: `s2:${s2}` } : {}),
+  };
 }
 
 /**
@@ -57,13 +59,8 @@ export function edgeIdentity(info: ItemBaseInfo | undefined): string | undefined
  * a library item that only carries the arXiv ID.
  */
 export function edgeIdentities(info: ItemBaseInfo | undefined): string[] {
-  const identifiers = info?.identifiers;
-  if (!identifiers) { return []; }
-  return [
-    edgeIdentity({ ...info, identifiers: { DOI: identifiers.DOI } } as ItemBaseInfo),
-    edgeIdentity({ ...info, identifiers: { arXiv: identifiers.arXiv } } as ItemBaseInfo),
-    edgeIdentity({ ...info, identifiers: { paperID: identifiers.paperID } } as ItemBaseInfo),
-  ].filter((key): key is string => Boolean(key));
+  const keys = identityKeys(info?.identifiers);
+  return [keys.doi, keys.arxiv, keys.s2].filter((key): key is string => Boolean(key));
 }
 
 /**

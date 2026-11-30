@@ -93,10 +93,21 @@ export function discoveredMeta(paper: BridgeDiscoveredPaper): string {
   return [authors, paper.year, paper.venue, status].filter(Boolean).join(" · ");
 }
 
-/** The label of the row that starts an online search for `query`. */
+/**
+ * The label of the row that starts an online search for `query`. Mirrors how the
+ * add-on's `GET /discover` reads it: a DOI, arXiv ID (new or old style), or
+ * Semantic Scholar ID is looked up exactly; anything else is searched.
+ */
 export function onlineRowLabel(query: string): string {
   const text = query.trim();
   if (/^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)?10\.\d{4,9}\/\S+$/i.test(text)) { return `Look up DOI ${text}`; }
-  if (/^(?:arxiv:\s*)?\d{4}\.\d{4,5}(?:v\d+)?$/i.test(text) || /arxiv\.org\/(?:abs|pdf)\//i.test(text)) { return `Look up arXiv ${text}`; }
+  if (/arxiv\.org\/(?:abs|pdf)\//i.test(text)
+    || /^(?:arxiv[:\s]*)?(?:\d{4}\.\d{4,5}|[a-z][a-z-]*(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?$/i.test(text)) {
+    return `Look up arXiv ${text}`;
+  }
+  if (/semanticscholar\.org\/paper\/(?:[^/]+\/)?[a-f\d]{40}(?:[/?#]|$)/i.test(text)
+    || /^(?:paperid\s*:\s*)?[a-f\d]{40}$/i.test(text)) {
+    return `Look up Semantic Scholar ${text}`;
+  }
   return `Search online for “${text}”`;
 }

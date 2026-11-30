@@ -1,4 +1,4 @@
-import { edgeIdentities } from "./edgeIdentity";
+import { edgeIdentities, identityKeys } from "./edgeIdentity";
 import { readItemPaperIdentifiers } from "./itemIdentifiers";
 import type { RelationSourceKey } from "./mergeRelations";
 
@@ -105,9 +105,38 @@ function normalTitle(value: unknown): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+interface TitleEntry {
+  item: Zotero.Item;
+  keys: IdentityKeys;
+  year?: string;
+}
+
 interface LibraryMembershipIndex {
   byIdentity: Map<string, Zotero.Item>;
-  byTitle: Map<string, Zotero.Item>;
+  /** Every item under each normalised title, in library order. */
+  byTitle: Map<string, TitleEntry[]>;
+}
+
+type IdentityKeys = ReturnType<typeof identityKeys>;
+
+function yearOf(value: unknown): string | undefined {
+  return String(value ?? "").match(/\d{4}/)?.[0];
+}
+
+/**
+ * Whether two records that share a title may still be one paper: no scheme names
+ * them differently (a DOI against another DOI, say), and, when `sameYear` is
+ * asked for, they do not carry different years.
+ */
+export function titleMatchAgrees(
+  entry: { keys: IdentityKeys; year?: string },
+  item: { keys: IdentityKeys; year?: string },
+  sameYear = false,
+): boolean {
+  for (const scheme of ["doi", "arxiv", "s2"] as const) {
+    if (entry.keys[scheme] && item.keys[scheme] && entry.keys[scheme] !== item.keys[scheme]) { return false; }
+  }
+  return !sameYear || !entry.year || !item.year || entry.year === item.year;
 }
 
 /**
@@ -143,23 +172,24 @@ async function libraryMembershipIndex(
   const items = (await Zotero.Items.getAll(libraryID))
     .filter((item: Zotero.Item) => item.isRegularItem?.());
   const byIdentity = new Map<string, Zotero.Item>();
-  const byTitle = new Map<string, Zotero.Item>();
+  const byTitle = new Map<string, TitleEntry[]>();
 
   for (const item of items) {
     const identifiers = readItemPaperIdentifiers(item);
     // Keyed exactly as edgeIdentity names a record, so either side normalises alike.
-    for (const key of edgeIdentities({
-      identifiers: {
-        DOI: identifiers.doi,
-        arXiv: identifiers.arxiv,
-        paperID: identifiers.semanticScholarPaperId,
-      },
-    } as ItemBaseInfo)) {
-      if (!byIdentity.has(key)) { byIdentity.set(key, item); }
+    const keys = identityKeys({
+      DOI: identifiers.doi,
+      arXiv: identifiers.arxiv,
+      paperID: identifiers.semanticScholarPaperId,
+    });
+    for (const key of [keys.doi, keys.arxiv, keys.s2]) {
+      if (key && !byIdentity.has(key)) { byIdentity.set(key, item); }
     }
     const title = normalTitle(item.getField("title"));
-    if (title.length >= 12 && !byTitle.has(title)) {
-      byTitle.set(title, item);
+    if (title.length >= 12) {
+      const entry = { item, keys, year: yearOf(item.getField("date")) };
+      const list = byTitle.get(title);
+      if (list) { list.push(entry); } else { byTitle.set(title, [entry]); }
     }
   }
 
@@ -176,20 +206,29 @@ async function libraryMembershipIndex(
  * Keeping the two states separate prevents a stale API shard from claiming that an
  * item is still absent after the user has imported it. The underlying library
  * index is memoised — see {@link libraryMembershipIndex}.
+ *
+ * A title match is accepted only when no identifier contradicts it. `titleNeedsYear`
+ * also refuses one with a different year: an import must not mistake a new paper
+ * for an old one that happens to share its title.
  */
 export async function resolveLibraryMembership(
   libraryID: number,
   entries: ItemBaseInfo[],
+  options: { titleNeedsYear?: boolean } = {},
 ): Promise<Map<ItemBaseInfo, Zotero.Item | undefined>> {
   const result = new Map<ItemBaseInfo, Zotero.Item | undefined>();
   const { byIdentity, byTitle } = await libraryMembershipIndex(libraryID);
 
   for (const entry of entries) {
+    const keys = identityKeys(entry.identifiers);
     const title = normalTitle(entry.title || entry.text);
+    const probe = { keys, year: yearOf(entry.year) };
     const match = edgeIdentities(entry)
       .map((identity) => byIdentity.get(identity))
       .find(Boolean) ||
-      (title.length >= 12 ? byTitle.get(title) : undefined);
+      (title.length >= 12
+        ? byTitle.get(title)?.find((known) => titleMatchAgrees(probe, known, options.titleNeedsYear))?.item
+        : undefined);
     if (match) { entry._item = match; }
     result.set(entry, match);
   }

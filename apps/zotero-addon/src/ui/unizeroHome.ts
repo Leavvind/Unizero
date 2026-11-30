@@ -24,8 +24,14 @@
  * Citations and the library Relation list. Opening the fold reads only caches; the
  * providers are asked only when the user clicks Fetch.
  *
- * Everything else is read locally (Zotero, the files). The one write is the Canvas
- * button on a paper without one, which creates it, empty.
+ * Project canvas (src/ui/projectCanvas.ts): the tab's other surface, switched from the
+ * header. The list is the header's library / collection scope; the canvas shows the
+ * same Raw / Canvas links, plus citations from cached References, between the papers
+ * the user places on it.
+ *
+ * Everything else is read locally (Zotero, the files). The writes are the Canvas
+ * button on a paper without one, which creates it, empty, and the user's own project
+ * canvas files.
  *
  * Host traps:
  * - Zotero saves its open tabs and restores them at startup by type; a type it has
@@ -50,8 +56,9 @@ import { launchObsidianURL } from "../zotero/obsidianLaunch";
 import { canvasAttachment, ensureCanvasAttachment } from "../zotero/canvasAdapter";
 import { attachmentSummary, pdfAttachment, rawAttachment } from "../zotero/literatureCollectionAdapter";
 import { libraryHit } from "../zotero/librarySearch";
-import { getString } from "../utils/locale";
 import { pdfAnchorPage } from "@unizero/links";
+import { PROJECT_CANVAS_CSS, ProjectCanvas } from "./projectCanvas";
+import type { CanvasPair } from "../projects/projectCanvasModel";
 import {
   columnRows,
   homeColumns,
@@ -70,11 +77,13 @@ import {
   type HomeRow,
   type HomeSort,
 } from "./unizeroHomeModel";
+import { create, localizer } from "./xhtml";
+
+const t = localizer("home");
 
 const TAB_TYPE = `${config.addonRef}Home`;
 const BUTTON_CLASS = `${config.addonRef}-home-button`;
 const STYLE_ID = `${config.addonRef}-home-style`;
-const XHTML = "http://www.w3.org/1999/xhtml";
 const CLASS = "unizero-home";
 const RELOAD_DELAY_MS = 1500;
 /** Rows drawn per column before "Show more"; search narrows the rest. */
@@ -85,6 +94,7 @@ const PARTNER_PAGE = 5;
 const BIBLIOGRAPHY_PAGE = 50;
 
 type OpenTarget = "pdf" | "raw" | "canvas" | "library";
+type HomeMode = "overview" | "canvas";
 type BibliographyKind = "references" | "citations" | "relation";
 
 interface ColumnState extends HomeQuery {
@@ -112,6 +122,18 @@ interface PaperPage {
   /** Caches have been read for this paper. */
   read: boolean;
   lists: Record<BibliographyKind, BibliographyList>;
+  /** Where the page shows; moving to a related paper stays there. */
+  slot: PageSlot;
+}
+
+/** Where paper pages show: the tab's full page, or the project canvas's drawer. */
+interface PageSlot {
+  element: HTMLElement;
+  /** The project canvas's drawer: the canvas stays on show and closes it itself. */
+  drawer: boolean;
+  /** The page on show, and the pages behind it (Back). */
+  page?: PaperPage;
+  history: PaperPage[];
 }
 
 interface HomeView {
@@ -128,6 +150,13 @@ interface HomeView {
   refresh?: PaperLinkRefresh;
   /** Papers as the last load found them, each looked up once. */
   summary?: (key: string) => HomePaper | undefined;
+  /** The surface under the header when no paper page is on show. */
+  mode: HomeMode;
+  /** The project canvas surface, made the first time it is shown. */
+  canvas?: ProjectCanvas;
+  /** Papers in scope, and the Raw / Canvas links between papers, as the last load found them. */
+  scopePapers: HomePaper[];
+  links: CanvasPair[];
   data: Record<HomeColumn, HomeRow[]>;
   /** Drawn rows by `column|scopedKey`, reused while the row and its partner fold are unchanged. */
   drawn: Map<string, { row: HomeRow; all: boolean; element: HTMLElement }>;
@@ -137,9 +166,10 @@ interface HomeView {
   /** Rows showing all their partners, by `column|row`. */
   expanded: Set<string>;
   columns: Record<HomeColumn, ColumnState>;
-  /** The paper page on show, and the pages behind it (Back). */
-  page?: PaperPage;
-  history: PaperPage[];
+  /** The tab's full paper page. */
+  tab: PageSlot;
+  /** The paper page in the project canvas's drawer, while it is open. */
+  drawer?: PageSlot;
   loading: boolean;
   error?: string;
   generation: number;
@@ -150,7 +180,9 @@ interface HomeView {
     collection: HTMLSelectElement;
     subcollections: HTMLInputElement;
     status: HTMLElement;
+    modes: Record<HomeMode, HTMLElement>;
     columns: HTMLElement;
+    surface: HTMLElement;
     page: HTMLElement;
   };
 }
@@ -169,30 +201,6 @@ export interface UnizeroHomeDeps {
   fetchBibliography(item: Zotero.Item, kind: "references" | "citations", refresh: boolean): Promise<LiteratureSnapshot>;
   /** The next page of provider Citations. */
   loadMoreCitations(item: Zotero.Item): Promise<LiteratureSnapshot>;
-}
-
-function t(key: string, fallback: string, args?: Record<string, unknown>): string {
-  const id = `home-${key}`;
-  let value: string | undefined;
-  try {
-    value = args ? getString(id, { args }) : getString(id);
-  } catch {
-    value = undefined;
-  }
-  if (value && !value.endsWith(id)) { return value; }
-  return fallback.replace(/\{ \$(\w+) \}/g, (_, name: string) => String(args?.[name] ?? ""));
-}
-
-function create<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const element = doc.createElementNS(XHTML, tag) as HTMLElementTagNameMap[K];
-  if (className) { element.className = className; }
-  if (text !== undefined) { element.textContent = text; }
-  return element;
 }
 
 function option(doc: Document, value: string, label: string): HTMLOptionElement {
@@ -303,6 +311,16 @@ function homePairs(mentions: PaperMention[], summary: Summaries): HomePair[] {
   return [...pairs.values()];
 }
 
+/** Paper-to-paper Raw / Canvas links, once per pair. */
+function linkPairs(mentions: PaperMention[]): CanvasPair[] {
+  const pairs = new Map<string, CanvasPair>();
+  for (const mention of mentions) {
+    const citing = scopedKeyOf(mention.citing), cited = scopedKeyOf(mention.cited);
+    pairs.set(`${citing}|${cited}`, { citing, cited });
+  }
+  return [...pairs.values()];
+}
+
 function relativeTime(time: number): string {
   const days = Math.floor((Date.now() - time) / 86_400_000);
   if (days <= 0) { return t("today", "today"); }
@@ -317,9 +335,9 @@ function activityLabel(kind: ActivityKind): string {
   }
 }
 
-function emptyPage(scopedKey: string): PaperPage {
+function emptyPage(scopedKey: string, slot: PageSlot): PaperPage {
   const list = (): BibliographyList => ({ loading: false, all: false });
-  return { scopedKey, open: false, read: false, lists: { references: list(), citations: list(), relation: list() } };
+  return { scopedKey, open: false, read: false, lists: { references: list(), citations: list(), relation: list() }, slot };
 }
 
 export class UnizeroHome {
@@ -381,7 +399,7 @@ export class UnizeroHome {
     if (!paper || paper.deleted) { return; }
     this.open(win);
     const view = this.views.get(win);
-    if (view) { this.showPaper(view, `${paper.libraryID}:${paper.key}`); }
+    if (view) { this.showPaper(view, view.tab, `${paper.libraryID}:${paper.key}`); }
   }
 
   // ------------------------------------------------------------------ host
@@ -398,6 +416,8 @@ export class UnizeroHome {
     if (!view) { return; }
     view.generation += 1;
     view.drawn.clear();
+    view.canvas?.destroy();
+    view.canvas = undefined;
     this.views.delete(win);
   }
 
@@ -465,7 +485,7 @@ export class UnizeroHome {
     if (doc.getElementById(STYLE_ID)) { return; }
     const style = create(doc, "style");
     style.id = STYLE_ID;
-    style.textContent = HOME_CSS;
+    style.textContent = HOME_CSS + PROJECT_CANVAS_CSS;
     doc.documentElement.appendChild(style);
   }
 
@@ -549,6 +569,16 @@ export class UnizeroHome {
     const root = create(doc, "div", CLASS);
     const header = create(doc, "div", `${CLASS}__header`);
     header.append(create(doc, "div", `${CLASS}__title`, t("title", "Uniconnection")));
+    const switcher = create(doc, "div", `${CLASS}__modes`);
+    switcher.setAttribute("role", "tablist");
+    const modes = {
+      overview: create(doc, "div", `${CLASS}__mode`, t("mode-overview", "Overview")),
+      canvas: create(doc, "div", `${CLASS}__mode`, t("mode-canvas", "Project canvas")),
+    };
+    modes.canvas.title = t("mode-canvas-hint", "Arrange papers on a canvas and see how they cite each other");
+    for (const each of Object.values(modes)) { each.setAttribute("role", "tab"); }
+    switcher.append(modes.overview, modes.canvas);
+    header.append(switcher);
     const library = create(doc, "select", `${CLASS}__select`);
     const collection = create(doc, "select", `${CLASS}__select`);
     const subLabel = create(doc, "label", `${CLASS}__check`);
@@ -562,20 +592,26 @@ export class UnizeroHome {
     header.append(library, collection, subLabel, refresh, status);
 
     const columnsElement = create(doc, "div", `${CLASS}__columns`);
+    const surface = create(doc, "div", `${CLASS}__surface`);
+    surface.hidden = true;
     const page = create(doc, "div", `${CLASS}__page`);
     page.hidden = true;
-    root.append(header, columnsElement, page);
+    root.append(header, columnsElement, surface, page);
     container.append(root);
 
     const view: HomeView = {
       win, tabID, root, libraryID, collectionKey, subcollections: false,
       paperCount: 0, data: { references: [], citations: [] }, drawn: new Map(),
+      mode: "overview", scopePapers: [], links: [],
       collapsed: new Set(), expanded: new Set(),
       columns: {} as Record<HomeColumn, ColumnState>,
-      history: [],
+      tab: { element: page, drawer: false, history: [] },
       loading: false, generation: 0, stale: false,
-      ui: { library, collection, subcollections, status, columns: columnsElement, page },
+      ui: { library, collection, subcollections, status, modes, columns: columnsElement, surface, page },
     };
+    this.markMode(view);
+    modes.overview.addEventListener("click", () => this.setMode(view, "overview"));
+    modes.canvas.addEventListener("click", () => this.setMode(view, "canvas"));
     for (const column of ["references", "citations"] as const) {
       view.columns[column] = this.column(view, column, columnsElement);
     }
@@ -673,9 +709,13 @@ export class UnizeroHome {
       view.refresh = refresh;
       const summary = cachedSummaries();
       view.summary = summary;
+      const mentions = paperLinks.index.mentions();
       view.data = homeColumns({ keys: scope.keys(), paper: (key) => paperOf(scope.get(key)!) },
-        [...homePairs(paperLinks.index.mentions(), summary), ...vaultPairs(vaultMentions.index.mentions(), summary)],
+        [...homePairs(mentions, summary), ...vaultPairs(vaultMentions.index.mentions(), summary)],
         { highlights }, summary);
+      view.scopePapers = [...scope.keys()].map((key) => summary(key)).filter((each): each is HomePaper => Boolean(each));
+      view.links = linkPairs(mentions);
+      view.canvas?.update(view.scopePapers, view.links);
     } catch (error) {
       if (generation !== view.generation) { return; }
       view.error = String((error as Error)?.message || error);
@@ -771,7 +811,9 @@ export class UnizeroHome {
     if (!view.root.isConnected) { return; }
     this.drawStatus(view);
     for (const column of ["references", "citations"] as const) { this.drawColumn(view, view.columns[column]); }
-    if (view.page) { this.drawPage(view); }
+    for (const slot of [view.tab, view.drawer]) {
+      if (slot?.page) { this.drawPage(view, slot); }
+    }
   }
 
   private drawColumn(view: HomeView, state: ColumnState): void {
@@ -923,9 +965,9 @@ export class UnizeroHome {
       // In place, so a double-click lands on the same element.
       this.applySelection(view);
     });
-    head.addEventListener("dblclick", () => { this.showPaper(view, row.scopedKey); });
+    head.addEventListener("dblclick", () => { this.showPaper(view, view.tab, row.scopedKey); });
     element.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && event.target === element) { this.showPaper(view, row.scopedKey); }
+      if (event.key === "Enter" && event.target === element) { this.showPaper(view, view.tab, row.scopedKey); }
     });
     return element;
   }
@@ -972,7 +1014,7 @@ export class UnizeroHome {
     });
     line.addEventListener("dblclick", (event) => {
       event.stopPropagation();
-      if (partner.paper) { this.showPaper(view, partner.scopedKey); }
+      if (partner.paper) { this.showPaper(view, view.tab, partner.scopedKey); }
     });
     element.append(line);
 
@@ -1158,66 +1200,122 @@ export class UnizeroHome {
 
   // ------------------------------------------------------------------ paper page
 
-  private showPaper(view: HomeView, scopedKey: string): void {
+  private showPaper(view: HomeView, slot: PageSlot, scopedKey: string): void {
     if (!itemOf(scopedKey)?.isRegularItem()) { return; }
-    if (view.page?.scopedKey === scopedKey) { return; }
-    if (view.page) { view.history.push(view.page); }
-    view.page = emptyPage(scopedKey);
-    this.drawPage(view);
-    view.ui.page.scrollTop = 0;
+    if (slot.page?.scopedKey === scopedKey) { return; }
+    if (slot.page) { slot.history.push(slot.page); }
+    slot.page = emptyPage(scopedKey, slot);
+    this.drawPage(view, slot);
+    slot.element.scrollTop = 0;
   }
 
-  private back(view: HomeView): void {
-    view.page = view.history.pop();
-    if (view.page) { this.drawPage(view); } else { this.showOverview(view); }
+  private back(view: HomeView, slot: PageSlot): void {
+    slot.page = slot.history.pop();
+    if (slot.page) {
+      this.drawPage(view, slot);
+    } else if (slot.drawer) {
+      // The drawer's first paper was deleted: the canvas closes the drawer.
+      slot.element.replaceChildren();
+      view.canvas?.closePaper();
+    } else {
+      this.showOverview(view);
+    }
   }
 
+  /** The project canvas shows `scopedKey` in its drawer, a fresh page unless it is already there. */
+  private showDrawer(view: HomeView, scopedKey: string, element: HTMLElement): void {
+    const current = view.drawer;
+    if (current?.element === element && current.page?.scopedKey === scopedKey) { return; }
+    view.drawer = { element, drawer: true, history: [] };
+    this.showPaper(view, view.drawer, scopedKey);
+  }
+
+  /** Leave any paper page for the current surface: the overview or the project canvas. */
   private showOverview(view: HomeView): void {
-    view.page = undefined;
-    view.history = [];
+    view.tab.page = undefined;
+    view.tab.history = [];
     view.ui.page.hidden = true;
     view.ui.page.replaceChildren();
-    view.ui.columns.hidden = false;
+    view.ui.columns.hidden = view.mode !== "overview";
+    view.ui.surface.hidden = view.mode !== "canvas";
   }
 
-  private drawPage(view: HomeView): void {
-    const page = view.page;
+  private setMode(view: HomeView, mode: HomeMode): void {
+    if (mode === "canvas" && !view.canvas) {
+      view.canvas = new ProjectCanvas({
+        win: view.win,
+        paper: (key) => (view.summary ?? summaryOf)(key),
+        files: (key) => {
+          const item = itemOf(key);
+          return item ? attachmentSummary(item) : { hasPDF: false, hasRaw: false, hasCanvas: false };
+        },
+        open: (key, target) => { void this.openTarget(view, key, target); },
+        showPaper: (key, element) => this.showDrawer(view, key, element),
+        hidePaper: () => { view.drawer = undefined; },
+        reveal: (itemID) => this.reveal(view, itemID),
+        fetchReferences: (item) => this.deps.fetchBibliography(item, "references", false),
+      }, view.ui.surface);
+      view.canvas.update(view.scopePapers, view.links);
+    }
+    view.mode = mode;
+    this.markMode(view);
+    this.showOverview(view);
+  }
+
+  private markMode(view: HomeView): void {
+    for (const [mode, element] of Object.entries(view.ui.modes) as Array<[HomeMode, HTMLElement]>) {
+      const selected = mode === view.mode;
+      element.classList.toggle("is-selected", selected);
+      element.setAttribute("aria-selected", String(selected));
+    }
+  }
+
+  private drawPage(view: HomeView, slot: PageSlot): void {
+    const page = slot.page;
     if (!page || !view.root.isConnected) { return; }
     const doc = view.win.document;
     const item = itemOf(page.scopedKey);
     if (!item?.isRegularItem()) {
       // Deleted while on show.
-      this.back(view);
+      this.back(view, slot);
       return;
     }
     const paper = paperOf(item);
-    const scrollTop = view.ui.page.scrollTop;
-    view.ui.columns.hidden = true;
-    view.ui.page.hidden = false;
+    const scrollTop = slot.element.scrollTop;
+    if (!slot.drawer) {
+      view.ui.columns.hidden = true;
+      view.ui.surface.hidden = true;
+      slot.element.hidden = false;
+    }
 
     const header = create(doc, "div", `${CLASS}__page-header`);
-    const back = create(doc, "div", `${CLASS}__action`, view.history.length
-      ? t("back", "← Back")
-      : t("back-overview", "← Uniconnection"));
-    back.setAttribute("role", "button");
-    back.addEventListener("click", () => this.back(view));
+    // The drawer's first page has no Back: the canvas closes the drawer.
+    if (slot.history.length || !slot.drawer) {
+      const back = create(doc, "div", `${CLASS}__action`, slot.history.length
+        ? t("back", "← Back")
+        : t("back-overview", "← Uniconnection"));
+      back.setAttribute("role", "button");
+      back.addEventListener("click", () => this.back(view, slot));
+      header.append(back);
+    }
     const title = create(doc, "div", `${CLASS}__page-title`);
     title.append(this.icon(doc, paper), this.paperText(doc, paper, `${CLASS}__page-text`));
-    header.append(back, title, this.actions(view, page.scopedKey, `${CLASS}__actions ${CLASS}__page-actions`));
+    header.append(title, this.actions(view, page.scopedKey, `${CLASS}__actions ${CLASS}__page-actions`));
 
     const reference = { libraryID: item.libraryID, itemKey: item.key };
     const sections = [
-      this.relationSection(view, "references", paperLinks.index.references(reference), page.scopedKey),
-      this.relationSection(view, "citations", paperLinks.index.citations(reference), page.scopedKey,
+      this.relationSection(view, slot, "references", paperLinks.index.references(reference), page.scopedKey),
+      this.relationSection(view, slot, "citations", paperLinks.index.citations(reference), page.scopedKey,
         vaultMentions.index.citations(reference)),
     ];
-    view.ui.page.replaceChildren(header, ...sections, this.bibliographyElement(view, page, item));
-    view.ui.page.scrollTop = scrollTop;
+    slot.element.replaceChildren(header, ...sections, this.bibliographyElement(view, page, item));
+    slot.element.scrollTop = scrollTop;
   }
 
   /** References: what this paper's notes mention. Citations: whose notes, and which Vault notes, mention it. */
   private relationSection(
     view: HomeView,
+    slot: PageSlot,
     kind: "references" | "citations",
     groups: MentionGroup[],
     own: string,
@@ -1253,7 +1351,7 @@ export class UnizeroHome {
       if (other) {
         line.append(this.actions(view, key, `${CLASS}__partner-actions`));
         line.title = t("page-partner-hint", "Double-click to open this paper's page");
-        line.addEventListener("dblclick", () => this.showPaper(view, key));
+        line.addEventListener("dblclick", () => this.showPaper(view, slot, key));
       }
       const citing = kind === "references" ? own : key;
       element.append(line, this.mentionsElement(view, citing, group.mentions.map(homeMention)));
@@ -1341,9 +1439,10 @@ export class UnizeroHome {
     }
   }
 
-  /** Redraw only while `page` is still the one on show in a live tab. */
+  /** Redraw only while `page` is still the one on show in a live tab or an open drawer. */
   private redrawPage(view: HomeView, page: PaperPage): void {
-    if (this.live(view) && view.page === page) { this.drawPage(view); }
+    const slot = page.slot;
+    if (this.live(view) && slot.page === page && (slot === view.tab || slot === view.drawer)) { this.drawPage(view, slot); }
   }
 
   private bibliographyList(view: HomeView, page: PaperPage, item: Zotero.Item, kind: BibliographyKind): HTMLElement {
@@ -1384,7 +1483,7 @@ export class UnizeroHome {
       return element;
     }
     const shown = list.all ? items : items.slice(0, BIBLIOGRAPHY_PAGE);
-    for (const candidate of shown) { element.append(this.candidateElement(view, candidate)); }
+    for (const candidate of shown) { element.append(this.candidateElement(view, page.slot, candidate)); }
     if (items.length > shown.length) {
       const more = create(doc, "div", `${CLASS}__partner-more`,
         t("bib-show-all", "Show all { $count }", { count: items.length }));
@@ -1398,7 +1497,7 @@ export class UnizeroHome {
     return element;
   }
 
-  private candidateElement(view: HomeView, candidate: LiteratureCandidate): HTMLElement {
+  private candidateElement(view: HomeView, slot: PageSlot, candidate: LiteratureCandidate): HTMLElement {
     const doc = view.win.document;
     const element = create(doc, "div", `${CLASS}__bib-row`);
     const libraryItem = candidate.membership.inLibrary && candidate.membership.itemID
@@ -1413,7 +1512,7 @@ export class UnizeroHome {
       element.classList.add("is-in-library");
       element.title = t("bib-in-library", "In your library — double-click to open its page");
       const key = `${libraryItem.libraryID}:${libraryItem.key}`;
-      element.addEventListener("dblclick", () => this.showPaper(view, key));
+      element.addEventListener("dblclick", () => this.showPaper(view, slot, key));
     }
     return element;
   }
@@ -1497,7 +1596,19 @@ const HOME_CSS = `
     user-select: none;
   }
   .${CLASS}__action:hover { background: rgb(128 128 128 / 22%); }
-  .${CLASS}__columns[hidden], .${CLASS}__page[hidden] { display: none; }
+  .${CLASS}__columns[hidden], .${CLASS}__page[hidden], .${CLASS}__surface[hidden] { display: none; }
+  .${CLASS}__surface { flex: 1; min-height: 0; display: flex; }
+  .${CLASS}__modes {
+    display: inline-flex;
+    border: 1px solid rgb(128 128 128 / 35%);
+    border-radius: 5px;
+    overflow: hidden;
+    margin-right: 6px;
+  }
+  .${CLASS}__mode { padding: 2px 10px; cursor: pointer; user-select: none; }
+  .${CLASS}__mode + .${CLASS}__mode { border-left: 1px solid rgb(128 128 128 / 35%); }
+  .${CLASS}__mode:hover { background: rgb(128 128 128 / 15%); }
+  .${CLASS}__mode.is-selected { background: var(--accent-blue, #4a8fe0); color: #fff; }
   .${CLASS}__columns {
     flex: 1;
     min-height: 0;

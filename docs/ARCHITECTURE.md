@@ -72,7 +72,7 @@ not scan notes and does not use it yet.
 | Cache | `src/modules/localStorage.ts`, `src/modules/literatureCache.ts` | Per-item shards under the add-on data directory |
 | Derived index | `src/modules/uniConnection.ts`, `src/modules/uniConnectionSync.ts` | Reverse-reference index, excerpts, and coupling |
 | Paper links | `src/modules/paperLinkIndex.ts`, `src/zotero/paperLinkSources.ts` | Paper-to-paper mentions read from Raw / Canvas files with `packages/links` |
-| Catalog | `src/projects/` | Paper catalog schemas and local object persistence |
+| Catalog | `src/projects/` | Paper catalog and project canvas schemas and local object persistence |
 | Runtime boundary | `src/runtime-client/` | Contract types, HTTP, launch, process state |
 
 `src/modules/` holds the established relations data plane (`views.ts`), metadata, provider, and cache code. New
@@ -130,7 +130,7 @@ Invariants:
 | `POST /canvas` | Returns `unizero:canvas`, creating an empty `.canvas` first if absent; accepts no file body |
 | `POST /trash`, `POST /restore-raw` | Moves `kind=raw\|canvas` to Zotero trash; copies Raw Backup into a new Raw and trashes the old one |
 | `GET /discover` | Online search (`q`, `limit` ≤ 20): an exact DOI / arXiv / S2 ID lookup, else Semantic Scholar search with OpenAlex fallback; with `libraryID`, each result's `inLibrary` + `itemKey`; 502 when every provider fails |
-| `POST /items` | JSON body `libraryID`, optional `collectionKey` or `besideItemKey` (file with that item's collections) and `attachments`, and `doi` / `arxiv` / `semanticScholarPaperId` only (other fields 400); returns the existing item (200) or creates one (201) via Zotero's identifier translators, else provider metadata; read-only library 403; 502 creates nothing |
+| `POST /items` | JSON body `libraryID`, optional `collectionKey` or `besideItemKey` (file with that item's collections) and `attachments`, and `doi` / `arxiv` / `semanticScholarPaperId` only (other fields 400); returns the existing item (200) or creates one (201) via Zotero's identifier translators, else provider metadata; a title-only duplicate match must agree on year and not contradict any identifier; imports into one library run one at a time; read-only library 403; 502 creates nothing |
 | `POST /vault-mentions` | JSON body: one Vault's full snapshot of paper links in its notes (`vaultID`, `vaultName`, `mentions`); replaces that Vault's previous snapshot; a malformed body is rejected whole (400) |
 
 The Obsidian application layer maintains its own rebuildable document-link index fed by
@@ -237,7 +237,8 @@ The **UniZero item-pane section** (`src/ui/paperSection.ts`, `Zotero.ItemPaneMan
 section registered once and unregistered on shutdown, its stylesheet per main window)
 shows the selected paper's Raw / Canvas buttons and its forward and backward links from the
 same paper-link index and Vault snapshots; rendering refreshes the index (reusing a pass
-under 2 s old) and never reaches a provider or the runtime. Its only writes are on click:
+under 30 s old; returning focus to a main window, ↻, and a finished Convert always
+recheck the files) and never reaches a provider or the runtime. Its only writes are on click:
 **Convert** (`convertItems` with the default template) and **+ Canvas**
 (`ensureCanvasAttachment`). It replaces the retired provider References / Citations
 section; the UniConnection full window stays retired

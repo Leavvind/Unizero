@@ -14,6 +14,7 @@ import {
   type DiscoveryProviders,
   type ImportRequest,
   lookupCandidate,
+  rememberLookups,
 } from "../modules/paperDiscovery";
 import { getJSONResult, MAILTO } from "../modules/scholarlyHttp";
 import {
@@ -28,9 +29,23 @@ const S2_FIELDS = [
   "title", "year", "authors", "externalIds", "url", "venue", "journal", "citationCount", "abstract",
 ];
 
+/**
+ * `/discover` and the `POST /items` that follows it look up the same paper, so
+ * an exact record is kept for a minute instead of being fetched again.
+ */
+const LOOKUP_TTL_MS = 60_000;
+const fetchSemanticScholar = rememberLookups(
+  (identifier: string) => fetchSemanticScholarPaper(identifier, S2_FIELDS),
+  LOOKUP_TTL_MS,
+);
+const translate = rememberLookups(
+  (key: string) => lookupByIdentifier(JSON.parse(key) as { DOI?: string; arXiv?: string }),
+  LOOKUP_TTL_MS,
+);
+
 export const discoveryProviders: DiscoveryProviders = {
   searchSemanticScholar: (text, limit) => searchSemanticScholarPapersStrict(text, limit, S2_FIELDS),
-  fetchSemanticScholar: (identifier) => fetchSemanticScholarPaper(identifier, S2_FIELDS),
+  fetchSemanticScholar,
   async searchOpenAlex(text, limit) {
     const result = await getJSONResult(
       `https://api.openalex.org/works?search=${encodeURIComponent(text)}` +
@@ -40,7 +55,7 @@ export const discoveryProviders: DiscoveryProviders = {
     if (result.status !== 200) { throw new Error(`OpenAlex HTTP ${result.status || "unreachable"}`); }
     return Array.isArray(result.body?.results) ? result.body.results : [];
   },
-  translate: (identifiers) => lookupByIdentifier(identifiers),
+  translate: (identifiers) => translate(JSON.stringify({ DOI: identifiers.DOI, arXiv: identifiers.arXiv })),
 };
 
 /** An import the bridge refuses, with the HTTP status to answer. */
@@ -53,19 +68,19 @@ export interface ImportOutcome {
   created: boolean;
 }
 
-/** One import per library and paper at a time, so a double click cannot make two items. */
-const inFlight = new Map<string, Promise<ImportOutcome>>();
-
-function inFlightKey(request: ImportRequest): string {
-  const { doi, arxiv, semanticScholarPaperId } = request.identifiers;
-  return `${request.libraryID}:${(doi || arxiv || semanticScholarPaperId || "").toLowerCase()}`;
-}
+/**
+ * Imports into one library run one at a time: a double click, or the same paper
+ * asked for by DOI and by arXiv ID at once, finds the item the first one made.
+ */
+const queues = new Map<number, Promise<unknown>>();
 
 async function existingItem(
   libraryID: number,
   info: ItemBaseInfo,
 ): Promise<Zotero.Item | undefined> {
-  return (await resolveLibraryMembership(libraryID, [info])).get(info);
+  // Unlike a membership badge, a match here means nothing is created: a title
+  // shared with an older paper of another year must not count.
+  return (await resolveLibraryMembership(libraryID, [info], { titleNeedsYear: true })).get(info);
 }
 
 /** The collections a new item is filed in: the named one, the neighbour's, or none. */
@@ -147,10 +162,10 @@ async function runImport(request: ImportRequest): Promise<ImportOutcome> {
 }
 
 export function importDiscoveredPaper(request: ImportRequest): Promise<ImportOutcome> {
-  const key = inFlightKey(request);
-  const pending = inFlight.get(key);
-  if (pending) { return pending; }
-  const run = runImport(request).finally(() => inFlight.delete(key));
-  inFlight.set(key, run);
+  const { libraryID } = request;
+  const run = (queues.get(libraryID) ?? Promise.resolve()).then(() => runImport(request));
+  const tail = run.catch(() => undefined);
+  queues.set(libraryID, tail);
+  void tail.then(() => { if (queues.get(libraryID) === tail) { queues.delete(libraryID); } });
   return run;
 }
