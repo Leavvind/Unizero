@@ -9,8 +9,13 @@
  * relations: solid for Raw / Canvas links, dashed for citations found only in cached
  * provider References; the list then highlights what the selection cites that is not
  * on the canvas yet. Clicking a node (or a paper in the list) opens a drawer at the
- * right with the paper's page, drawn by the tab; clicking the background or Escape
- * closes it. Right-clicking a node opens its menu: the PDF, Raw, Canvas, copying its
+ * right with the paper's page, drawn by the tab, its References / Citations folded;
+ * hovering another node unfolds what the page says of that paper, until the pointer
+ * reaches another node. Clicking the
+ * background or Escape closes it. Papers off the canvas that a canvas paper's Raw /
+ * Canvas links with (written after it was added, say) show as ghosts beside it: a
+ * dashed ring and faint label, never saved; clicking one adds it as dropping would.
+ * A paper removed from the canvas is not offered again until the canvas is reopened. Right-clicking a node opens its menu: the PDF, Raw, Canvas, copying its
  * title or link, removing it.
  *
  * The canvas is the user's own document (src/projects/projectCanvasStore.ts). Drawing
@@ -29,22 +34,28 @@ import { uniConnection } from "../modules/uniConnection";
 import { libraryScope } from "../zotero/libraryScope";
 import { projectCanvasStore } from "../projects/projectCanvasStore";
 import {
+  CANVAS_LIST_SORTS,
   canvasEdges,
   clampScale,
   fitCamera,
   ForceLayout,
+  ghostPapers,
+  ghostPlaces,
   layoutPairs,
   linkedPapers,
   listHighlights,
   MAX_CANVAS_NODES,
   nodeRadius,
   ringPlaces,
+  sortCanvasList,
   type CanvasEdge,
   type CanvasEdgeKind,
   type CanvasLibraryScope,
+  type CanvasListSort,
   type CanvasNodeDocument,
   type CanvasPair,
   type CanvasRelations,
+  type GhostPaper,
   type LayoutBody,
   type ProjectCanvasDocument,
 } from "../projects/projectCanvasModel";
@@ -58,6 +69,8 @@ const DRAG_TYPE = "application/x-unizero-paper";
 const SAVE_DELAY_MS = 600;
 const NOTICE_MS = 6000;
 const LIST_PAGE = 400;
+/** At most this many ghosts (link partners off the canvas) are drawn at once. */
+const MAX_GHOSTS = 60;
 /** A press that moves less than this (screen px) is a click, not a drag. */
 const DRAG_SLOP = 4;
 /** Label font size and wrap width, in canvas units. */
@@ -79,6 +92,8 @@ export interface ProjectCanvasHost {
   showPaper(key: string, container: HTMLElement): void;
   /** The drawer closed: forget its page. */
   hidePaper(): void;
+  /** The pointer came onto `key`'s node: the drawer's page unfolds what it says of that paper instead. */
+  peekPaper(key: string): void;
   /** Show the item in the library pane. */
   reveal(itemID: number): void;
   /** Ask the providers for the paper's References; only from an explicit click. */
@@ -89,6 +104,7 @@ interface CanvasUI {
   project: HTMLElement;
   projectName: HTMLElement;
   search: HTMLInputElement;
+  sort: HTMLSelectElement;
   list: HTMLElement;
   stage: HTMLElement;
   canvas: HTMLCanvasElement;
@@ -188,9 +204,16 @@ export class ProjectCanvas {
   private selected?: string;
   private hover?: string;
   private edges?: { focus?: string; edges: CanvasEdge[] };
+  /** Raw / Canvas link partners of canvas papers that are not on it: drawn faint, a click adds them. */
+  private ghosts: GhostPaper[] = [];
+  /** Where each ghost was last drawn, for hit-testing. */
+  private ghostPoints = new Map<string, { x: number; y: number }>();
+  /** Papers removed from this canvas since it was shown: not offered again as ghosts. */
+  private hidden = new Set<string>();
   private labels = new Map<string, string[]>();
   private labelFont = "";
   private query = "";
+  private listSort: CanvasListSort = "author";
   private listLimit = LIST_PAGE;
   private menuState?: MenuState;
   /** The paper the drawer shows, while it is open. */
@@ -228,8 +251,26 @@ export class ProjectCanvas {
     const search = el("input", `${CLASS}__search`);
     search.type = "search";
     search.placeholder = t("search", "Search papers; drag one onto the canvas");
+    const sort = el("select", `${CLASS}__sort`);
+    sort.title = t("sort-hint", "Order of the paper list");
+    const sortLabels: Record<CanvasListSort, string> = {
+      author: t("sort-author", "Author"),
+      title: t("sort-title", "Title"),
+      year: t("sort-year", "Year (newest)"),
+      added: t("sort-added", "Date added (newest)"),
+      modified: t("sort-modified", "Date modified (newest)"),
+      linked: t("sort-linked", "Most linked"),
+    };
+    for (const value of CANVAS_LIST_SORTS) {
+      const option = el("option", undefined, sortLabels[value]);
+      option.value = value;
+      sort.append(option);
+    }
+    sort.value = this.listSort;
+    const toolbar = el("div", `${CLASS}__toolbar`);
+    toolbar.append(search, sort);
     const list = el("div", `${CLASS}__list`);
-    side.append(project, search, list);
+    side.append(project, toolbar, list);
 
     const stage = el("div", `${CLASS}__stage`);
     stage.tabIndex = 0;
@@ -261,7 +302,7 @@ export class ProjectCanvas {
     root.append(side, stage, drawer, menu);
     parent.append(root);
     this.element = root;
-    this.ui = { project, projectName, search, list, stage, canvas, fetch, notice, empty, menu, drawer, drawerBody };
+    this.ui = { project, projectName, search, sort, list, stage, canvas, fetch, notice, empty, menu, drawer, drawerBody };
 
     project.addEventListener("click", () => {
       if (this.menuState?.kind === "projects") { this.closeMenu(); } else { this.openProjectMenu({ kind: "projects" }); }
@@ -277,6 +318,12 @@ export class ProjectCanvas {
     search.addEventListener("input", () => {
       this.query = search.value;
       this.listLimit = LIST_PAGE;
+      this.drawList();
+    });
+    sort.addEventListener("change", () => {
+      this.listSort = sort.value as CanvasListSort;
+      this.listLimit = LIST_PAGE;
+      this.ui.list.scrollTop = 0;
       this.drawList();
     });
     close.addEventListener("click", () => this.select(undefined));
@@ -359,6 +406,8 @@ export class ProjectCanvas {
     this.hover = undefined;
     this.bodies = [];
     this.bodyOf.clear();
+    this.hidden.clear();
+    this.ghostPoints.clear();
     this.layout = new ForceLayout();
     this.springSignature = "";
     this.drawProject();
@@ -458,6 +507,7 @@ export class ProjectCanvas {
     if (!current || !scope || !this.host.paper(key)) { return; }
     const centre = at || this.stageCentre();
     const point = { x: Math.round(centre.x), y: Math.round(centre.y) };
+    this.hidden.delete(key);
     let anchor = this.byKey.get(key);
     if (anchor) {
       // Already here: move it to the drop point.
@@ -476,6 +526,7 @@ export class ProjectCanvas {
       .slice(0, Math.max(0, MAX_CANVAS_NODES - current.nodes.length));
     const places = ringPlaces(point, partners.length, this.bodies);
     partners.slice(0, places.length).forEach((partner, index) => {
+      this.hidden.delete(partner);
       current.nodes.push({ library: scopeOf(splitKey(partner).libraryID)!, itemKey: splitKey(partner).itemKey, ...places[index] });
     });
     this.selected = key;
@@ -489,6 +540,8 @@ export class ProjectCanvas {
     const current = this.current;
     if (!current) { return; }
     current.nodes = current.nodes.filter((each) => each !== body.node);
+    // Removed on purpose: do not offer it straight back as a ghost.
+    if (body.key) { this.hidden.add(body.key); }
     if (body.key && this.selected === body.key) { this.selected = undefined; }
     if (body.key && this.drawerKey === body.key) { this.closeDrawer(); }
     if (body.key && this.hover === body.key) { this.hover = undefined; }
@@ -551,6 +604,17 @@ export class ProjectCanvas {
     });
     this.layout.bodies = this.bodies;
     this.syncSprings();
+    this.syncGhosts();
+  }
+
+  /** Ghosts from the Raw / Canvas links the tab loaded; suggestions only, never saved. */
+  private syncGhosts(): void {
+    const accept = (key: string) => Boolean(scopeOf(splitKey(key).libraryID) && this.host.paper(key));
+    this.ghosts = this.current ? ghostPapers(this.onCanvas(), this.links, this.hidden, MAX_GHOSTS, accept) : [];
+    const keys = new Set(this.ghosts.map((each) => each.key));
+    for (const key of [...this.ghostPoints.keys()]) {
+      if (!keys.has(key)) { this.ghostPoints.delete(key); }
+    }
   }
 
   /** Springs from the relations between canvas papers; a change settles the layout again. */
@@ -752,6 +816,12 @@ export class ProjectCanvas {
       }
     }
     const px = 1 / scale;
+    // Labels fade out as the view zooms out, except around the focused paper.
+    const fade = Math.min(1, Math.max(0, (scale - 0.4) / 0.25));
+
+    // Ghosts underneath everything: they are not part of the canvas.
+    ctx.font = font;
+    this.renderGhosts(ctx, { fg, accent, px, focused, fade });
 
     // Edges: the quiet ones first, the focused paper's on top.
     ctx.lineCap = "round";
@@ -810,8 +880,7 @@ export class ProjectCanvas {
       }
     }
 
-    // Labels: fade out as the view zooms out, except around the focused paper.
-    const fade = Math.min(1, Math.max(0, (scale - 0.4) / 0.25));
+    // Labels.
     ctx.font = font;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -834,6 +903,91 @@ export class ProjectCanvas {
       ctx.restore();
     }
     ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Each ghost beside its first anchor, a dotted line to every anchor, a dashed ring
+   * and a faint label. Emphasised while it or one of its anchors is focused; faded
+   * further while another paper is.
+   */
+  private renderGhosts(
+    ctx: CanvasRenderingContext2D,
+    { fg, accent, px, focused, fade }: { fg: string; accent: string; px: number; focused?: string; fade: number },
+  ): void {
+    this.ghostPoints.clear();
+    if (!this.ghosts.length) { return; }
+    const middle = this.bodies.reduce((sum, body) => ({ x: sum.x + body.x / this.bodies.length, y: sum.y + body.y / this.bodies.length }), { x: 0, y: 0 });
+    const byAnchor = new Map<string, GhostPaper[]>();
+    for (const ghost of this.ghosts) {
+      const anchor = ghost.anchors[0];
+      if (!this.byKey.has(anchor)) { continue; }
+      byAnchor.set(anchor, [...(byAnchor.get(anchor) || []), ghost]);
+    }
+    for (const [anchor, ghosts] of byAnchor) {
+      const body = this.byKey.get(anchor)!;
+      const away = this.bodies.length > 1 ? middle : { x: body.x, y: body.y + 1 };
+      const distance = this.radius(body) + 80;
+      ghostPlaces(body, away, ghosts.length, distance).forEach((point, index) => this.ghostPoints.set(ghosts[index].key, point));
+    }
+    const radius = nodeRadius(0);
+    const lit = (ghost: GhostPaper) => ghost.key === this.hover || ghost.key === this.selected || (focused !== undefined && ghost.anchors.includes(focused));
+    for (const pass of [false, true]) {
+      for (const ghost of this.ghosts) {
+        const point = this.ghostPoints.get(ghost.key);
+        if (!point || lit(ghost) !== pass) { continue; }
+        const base = pass ? 0.85 : focused ? 0.07 : 0.3;
+        ctx.strokeStyle = pass ? accent : fg;
+        ctx.lineWidth = px;
+        ctx.globalAlpha = base * 0.7;
+        ctx.setLineDash([2 * px, 3 * px]);
+        for (const anchor of ghost.anchors) {
+          const body = this.byKey.get(anchor);
+          if (!body) { continue; }
+          const dx = point.x - body.x, dy = point.y - body.y;
+          const length = Math.hypot(dx, dy) || 1;
+          const from = this.radius(body) + 2 * px, to = radius + 2 * px;
+          if (length <= from + to) { continue; }
+          ctx.beginPath();
+          ctx.moveTo(body.x + (dx / length) * from, body.y + (dy / length) * from);
+          ctx.lineTo(point.x - (dx / length) * to, point.y - (dy / length) * to);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = base;
+        ctx.setLineDash([2.5 * px, 2 * px]);
+        ctx.lineWidth = 1.3 * px;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const alpha = pass ? 0.9 : (focused ? 0.08 : 0.45) * fade;
+        if (alpha < 0.02) { continue; }
+        const lines = this.ghostLabel(ctx, ghost.key);
+        if (!lines.length) { continue; }
+        const grow = pass ? Math.max(1, 11 / (LABEL_PX / px)) : 1;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = fg;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.translate(point.x, point.y + radius + 4 * px);
+        ctx.scale(grow, grow);
+        lines.forEach((line, row) => ctx.fillText(line, 0, row * LABEL_PX * 1.2));
+        ctx.restore();
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
+
+  private ghostLabel(ctx: CanvasRenderingContext2D, key: string): string[] {
+    const id = `ghost:${key}`;
+    let lines = this.labels.get(id);
+    if (!lines) {
+      const paper = this.host.paper(key);
+      lines = paper ? wrapLabel(ctx, `+ ${paper.title || paperCredit(paper) || "Untitled"}`, LABEL_WIDTH) : [];
+      this.labels.set(id, lines);
+    }
+    return lines;
   }
 
   private radius(body: Body): number {
@@ -895,9 +1049,19 @@ export class ProjectCanvas {
       if (paper && matches(paper)) { cited.push(paper); }
     }
     const citedKeys = new Set(cited.map((each) => `${each.libraryID}:${each.itemKey}`));
-    const rest = this.scope
-      .filter((paper) => !citedKeys.has(`${paper.libraryID}:${paper.itemKey}`) && matches(paper))
-      .sort((left, right) => paperCredit(left).localeCompare(paperCredit(right)) || left.title.localeCompare(right.title));
+    const rest = sortCanvasList(
+      this.scope.filter((paper) => !citedKeys.has(`${paper.libraryID}:${paper.itemKey}`) && matches(paper)),
+      this.listSort,
+      (paper) => ({
+        key: `${paper.libraryID}:${paper.itemKey}`,
+        credit: paperCredit(paper),
+        title: paper.title,
+        year: paper.year,
+        dateAdded: paper.dateAdded,
+        dateModified: paper.dateModified,
+      }),
+      this.links,
+    );
     if (cited.length) {
       list.append(this.el("div", `${CLASS}__list-heading`, t("cited-heading", "Cited by the selection, not on the canvas · { $count }", { count: cited.length })));
       for (const paper of cited) { list.append(this.row(paper, present, highlights)); }
@@ -1174,7 +1338,7 @@ export class ProjectCanvas {
     canvas.addEventListener("pointerdown", (event) => this.press(event));
     canvas.addEventListener("pointermove", (event) => {
       if (event.buttons) { return; }
-      this.setHover(this.bodyAt(event.clientX, event.clientY)?.key);
+      this.setHover(this.bodyAt(event.clientX, event.clientY)?.key ?? this.ghostAt(event.clientX, event.clientY));
     });
     canvas.addEventListener("pointerleave", () => this.setHover(undefined));
     canvas.addEventListener("contextmenu", (event) => {
@@ -1204,6 +1368,7 @@ export class ProjectCanvas {
     this.closeMenu();
     const camera = this.current.camera;
     const body = this.bodyAt(event.clientX, event.clientY);
+    const ghost = body ? undefined : this.ghostAt(event.clientX, event.clientY);
     const startX = event.clientX, startY = event.clientY, fromX = camera.x, fromY = camera.y;
     let moved = false;
     canvas.setPointerCapture(event.pointerId);
@@ -1233,6 +1398,14 @@ export class ProjectCanvas {
         this.requestRender();
         return;
       }
+      if (ghost) {
+        // A click on a ghost adds it where it was shown, as dropping it there would.
+        const point = this.ghostPoints.get(ghost);
+        this.setHover(undefined);
+        this.addPaper(ghost, point);
+        if (this.byKey.has(ghost)) { this.select(ghost); }
+        return;
+      }
       if (!body) {
         this.select(undefined);
         return;
@@ -1253,7 +1426,18 @@ export class ProjectCanvas {
     this.hover = key;
     this.ui.canvas.classList.toggle("is-pointing", Boolean(key));
     const paper = key ? this.host.paper(key) : undefined;
-    this.ui.canvas.title = paper ? [paperCredit(paper), paper.title, paper.venue].filter(Boolean).join("\n") : "";
+    const ghost = key && !this.byKey.has(key) ? this.ghosts.find((each) => each.key === key) : undefined;
+    const lines = paper ? [paperCredit(paper), paper.title, paper.venue].filter(Boolean) : [];
+    if (ghost) {
+      const from = ghost.anchors.map((anchor) => {
+        const each = this.host.paper(anchor);
+        return each ? paperCredit(each) || each.title : "";
+      }).filter(Boolean).join("; ");
+      lines.push("", t("ghost-hint", "Linked with { $papers } through Raw / Canvas, not on the canvas. Click to add it.", { papers: from }));
+    }
+    this.ui.canvas.title = lines.join("\n");
+    // Leaving a node keeps its passages unfolded, so the pointer can move on to the drawer.
+    if (key && this.drawerKey !== undefined) { this.host.peekPaper(key); }
     this.requestRender();
   }
 
@@ -1265,6 +1449,17 @@ export class ProjectCanvas {
     for (let index = this.bodies.length - 1; index >= 0; index -= 1) {
       const body = this.bodies[index];
       if (Math.hypot(body.x - point.x, body.y - point.y) <= this.radius(body) + slack) { return body; }
+    }
+    return undefined;
+  }
+
+  /** The ghost under a screen point, if no node is. */
+  private ghostAt(clientX: number, clientY: number): string | undefined {
+    if (!this.current || !this.ghostPoints.size) { return undefined; }
+    const point = this.toWorld(clientX, clientY);
+    const reach = nodeRadius(0) + 5 / this.current.camera.scale;
+    for (const [key, place] of this.ghostPoints) {
+      if (Math.hypot(place.x - point.x, place.y - point.y) <= reach) { return key; }
     }
     return undefined;
   }
@@ -1411,14 +1606,16 @@ export const PROJECT_CANVAS_CSS = `
   .${CLASS}__project:hover, .${CLASS}__project.is-open { background: var(--fill-quinary, rgb(128 128 128 / 12%)); }
   .${CLASS}__project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .${CLASS}__chevron { opacity: 0.55; font-size: 0.85em; }
-  .${CLASS}__search {
-    margin: 0 2px;
+  .${CLASS}__toolbar { display: flex; gap: 4px; margin: 0 2px; min-width: 0; }
+  .${CLASS}__search, .${CLASS}__sort {
     padding: 3px 6px;
     border-radius: 4px;
     border: 1px solid var(--material-border, rgb(128 128 128 / 35%));
     background: var(--material-background, transparent);
     color: inherit;
   }
+  .${CLASS}__search { flex: 1; min-width: 0; }
+  .${CLASS}__sort { flex: none; max-width: 45%; }
   .${CLASS}__list { flex: 1; min-height: 0; overflow-y: auto; }
   .${CLASS}__list-heading { margin: 6px 6px 2px; font-size: 0.85em; font-weight: 600; opacity: 0.75; }
   .${CLASS}__list-empty { margin: 8px; opacity: 0.7; }

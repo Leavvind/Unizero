@@ -141,7 +141,7 @@ var Panel = {
     for (let entry of rows) {
       let row = document.createElement("tr");
       let time = document.createElement("td");
-      time.textContent = new Date(entry.created * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+      time.textContent = new Date(entry.created * 1000).toLocaleTimeString("en-US", { hour12: false });
       row.appendChild(time);
       let title = document.createElement("td");
       title.textContent = entry.title || "(untitled)";

@@ -31,6 +31,8 @@ export interface PaperSummary {
 export interface HomePaper extends PaperSummary {
   /** Epoch ms the item was added to Zotero. */
   dateAdded?: number;
+  /** Epoch ms the item itself last changed in Zotero. */
+  dateModified?: number;
   venue?: string;
 }
 

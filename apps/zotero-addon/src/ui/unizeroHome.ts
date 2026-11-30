@@ -124,6 +124,8 @@ interface PaperPage {
   lists: Record<BibliographyKind, BibliographyList>;
   /** Where the page shows; moving to a related paper stays there. */
   slot: PageSlot;
+  /** References / Citations groups (`kind|key`) the user folded the other way from the slot's default. */
+  toggled: Set<string>;
 }
 
 /** Where paper pages show: the tab's full page, or the project canvas's drawer. */
@@ -134,6 +136,8 @@ interface PageSlot {
   /** The page on show, and the pages behind it (Back). */
   page?: PaperPage;
   history: PaperPage[];
+  /** The drawer: the paper whose node the canvas's pointer last came onto; its groups show unfolded. */
+  peek?: string;
 }
 
 interface HomeView {
@@ -226,6 +230,7 @@ function paperOf(item: Zotero.Item): HomePaper {
   return {
     ...libraryHit(item),
     dateAdded: sqlTime((item as any).dateAdded),
+    dateModified: sqlTime((item as any).dateModified),
     venue: String(item.getField("publicationTitle") || ""),
   };
 }
@@ -337,7 +342,10 @@ function activityLabel(kind: ActivityKind): string {
 
 function emptyPage(scopedKey: string, slot: PageSlot): PaperPage {
   const list = (): BibliographyList => ({ loading: false, all: false });
-  return { scopedKey, open: false, read: false, lists: { references: list(), citations: list(), relation: list() }, slot };
+  return {
+    scopedKey, open: false, read: false, lists: { references: list(), citations: list(), relation: list() }, slot,
+    toggled: new Set(),
+  };
 }
 
 export class UnizeroHome {
@@ -1230,6 +1238,23 @@ export class UnizeroHome {
     this.showPaper(view, view.drawer, scopedKey);
   }
 
+  /**
+   * The canvas's pointer came onto `key`'s node: unfold its groups on the drawer's page
+   * instead of the last one's, in place, and bring the first into view.
+   */
+  private peek(view: HomeView, key: string): void {
+    const slot = view.drawer;
+    if (!slot || slot.peek === key) { return; }
+    slot.peek = key;
+    let first: HTMLElement | undefined;
+    for (const element of Array.from(slot.element.querySelectorAll(`.${CLASS}__section .${CLASS}__partner`)) as HTMLElement[]) {
+      const peeking = element.dataset.key === key;
+      element.classList.toggle("is-peek", peeking);
+      if (peeking) { first ??= element; }
+    }
+    first?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
   /** Leave any paper page for the current surface: the overview or the project canvas. */
   private showOverview(view: HomeView): void {
     view.tab.page = undefined;
@@ -1252,6 +1277,7 @@ export class UnizeroHome {
         open: (key, target) => { void this.openTarget(view, key, target); },
         showPaper: (key, element) => this.showDrawer(view, key, element),
         hidePaper: () => { view.drawer = undefined; },
+        peekPaper: (key) => this.peek(view, key),
         reveal: (itemID) => this.reveal(view, itemID),
         fetchReferences: (item) => this.deps.fetchBibliography(item, "references", false),
       }, view.ui.surface);
@@ -1324,33 +1350,42 @@ export class UnizeroHome {
     const doc = view.win.document;
     const section = create(doc, "div", `${CLASS}__section`);
     const label = kind === "references" ? t("column-references", "References") : t("column-citations", "Citations");
-    section.append(
-      create(doc, "div", `${CLASS}__heading`, `${label} · ${groups.length + notes.length}`),
-      create(doc, "div", `${CLASS}__hint`, kind === "references"
-        ? t("page-references-hint", "Papers mentioned in this paper's Raw or Canvas")
-        : t("page-citations-hint", "Papers whose Raw or Canvas mentions this one, and Vault notes that do")),
-    );
+    section.append(create(doc, "div", `${CLASS}__heading`, `${label} · ${groups.length + notes.length}`));
     if (!groups.length && !notes.length) {
-      section.append(create(doc, "div", `${CLASS}__empty`, view.loading
-        ? t("loading", "Reading Raw and Canvas files…")
-        : kind === "references"
-          ? t("page-references-empty", "This paper's Raw and Canvas mention no other paper yet. Type @ in them in Obsidian to link one.")
-          : t("page-citations-empty", "No other paper's Raw or Canvas mentions this one yet.")));
+      if (view.loading) {
+        section.append(create(doc, "div", `${CLASS}__empty`, t("loading", "Reading Raw and Canvas files…")));
+      }
       return section;
     }
+    // The drawer is narrow: its groups start folded, and the paper under the canvas's pointer unfolds.
+    section.classList.toggle("is-compact", slot.drawer);
+    const page = slot.page;
     for (const group of groups) {
       const key = scopedKeyOf(group.paper);
       const other = (view.summary ?? summaryOf)(key);
-      const element = create(doc, "div", `${CLASS}__partner is-open`);
+      const id = `${kind}|${key}`;
+      const element = create(doc, "div", `${CLASS}__partner`);
+      element.dataset.key = key;
+      element.classList.toggle("is-open", slot.drawer === Boolean(page?.toggled.has(id)));
+      element.classList.toggle("is-peek", slot.peek === key);
       element.classList.toggle("is-missing", !other);
       const line = create(doc, "div", `${CLASS}__partner-line`);
+      line.append(create(doc, "span", `${CLASS}__chevron`, "▸"));
       line.append(other
         ? this.paperText(doc, other, `${CLASS}__partner-text`)
         : create(doc, "span", `${CLASS}__partner-text`, `${t("missing", "Not in the library")} (${key})`));
       line.append(create(doc, "span", `${CLASS}__partner-meta`, `❝ ${group.mentions.length}`));
+      line.title = other
+        ? t("partner-hint", "Click to fold, double-click to open this paper's page")
+        : t("page-partner-fold-hint", "Click to fold");
+      line.addEventListener("click", (event) => {
+        event.stopPropagation();
+        // In place, so a double-click lands on the same element.
+        if (page?.toggled.has(id)) { page.toggled.delete(id); } else { page?.toggled.add(id); }
+        element.classList.toggle("is-open");
+      });
       if (other) {
         line.append(this.actions(view, key, `${CLASS}__partner-actions`));
-        line.title = t("page-partner-hint", "Double-click to open this paper's page");
         line.addEventListener("dblclick", () => this.showPaper(view, slot, key));
       }
       const citing = kind === "references" ? own : key;
@@ -1749,6 +1784,18 @@ const HOME_CSS = `
     padding: 8px 6px 6px;
   }
   .${CLASS}__section .${CLASS}__partner { margin: 4px 0 6px; }
+  .${CLASS}__section .${CLASS}__partner-text { white-space: normal; overflow-wrap: anywhere; }
+  .${CLASS}__section .${CLASS}__partner:not(.is-open):not(.is-peek) > .${CLASS}__passages { display: none; }
+  .${CLASS}__section .${CLASS}__chevron { transition: transform 120ms ease-out; }
+  .${CLASS}__section .${CLASS}__partner:is(.is-open, .is-peek) .${CLASS}__chevron { transform: rotate(90deg); }
+  .${CLASS}__section .${CLASS}__partner.is-peek > .${CLASS}__partner-line {
+    background: color-mix(in srgb, var(--accent-blue, #4a8fe0) 14%, transparent);
+  }
+  /* Narrow (the canvas drawer): each passage's buttons go below its text, not beside it. */
+  .${CLASS}__section.is-compact .${CLASS}__passages { padding-left: 16px; }
+  .${CLASS}__section.is-compact .${CLASS}__passage { display: block; line-height: 1.4; }
+  .${CLASS}__section.is-compact .${CLASS}__quote { display: block; }
+  .${CLASS}__section.is-compact .${CLASS}__passage-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
   .${CLASS}__bibliography > summary { cursor: pointer; }
   .${CLASS}__bib-list { margin: 8px 4px 4px; }
   .${CLASS}__bib-head { display: flex; align-items: center; gap: 6px; padding: 0 4px 4px; }

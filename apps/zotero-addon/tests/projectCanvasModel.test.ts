@@ -3,6 +3,8 @@ import {
   canvasEdges,
   fitCamera,
   ForceLayout,
+  ghostPapers,
+  ghostPlaces,
   layoutPairs,
   LINK_DISTANCE,
   linkedPapers,
@@ -10,6 +12,8 @@ import {
   nodeRadius,
   parseCanvasDocument,
   ringPlaces,
+  sortCanvasList,
+  type CanvasListEntry,
   type CanvasRelations,
   type LayoutBody,
 } from "../src/projects/projectCanvasModel";
@@ -95,6 +99,41 @@ describe("linkedPapers", () => {
   });
 });
 
+describe("sortCanvasList", () => {
+  const papers: CanvasListEntry[] = [
+    { key: "1:A", credit: "", title: "东莞的森林" },
+    { key: "1:B", credit: "Zhang (2019)", title: "Beta", year: "2019", dateAdded: 300, dateModified: 400 },
+    { key: "1:C", credit: "Adams (2021)", title: "", year: "2021", dateAdded: 100, dateModified: 900 },
+    { key: "1:D", credit: "Adams (2010)", title: "Alpha", year: "2010", dateAdded: 200 },
+  ];
+  const keys = (sort: Parameters<typeof sortCanvasList>[1], links = [] as { citing: string; cited: string }[]) =>
+    sortCanvasList(papers, sort, (paper) => paper, links).map((paper) => paper.key);
+
+  it("puts papers missing the sort field last", () => {
+    expect(keys("author")).toEqual(["1:D", "1:C", "1:B", "1:A"]);
+    expect(keys("title")).toEqual(["1:D", "1:B", "1:A", "1:C"]);
+    expect(keys("year")).toEqual(["1:C", "1:B", "1:D", "1:A"]);
+    expect(keys("added")).toEqual(["1:B", "1:D", "1:C", "1:A"]);
+    expect(keys("modified")).toEqual(["1:C", "1:B", "1:D", "1:A"]);
+  });
+
+  it("orders by distinct Raw / Canvas partners in either direction", () => {
+    const links = [
+      { citing: "1:A", cited: "1:B" },
+      { citing: "1:C", cited: "1:B" },
+      { citing: "1:B", cited: "1:C" },
+      { citing: "1:D", cited: "1:D" },
+    ];
+    expect(keys("linked", links)).toEqual(["1:B", "1:C", "1:A", "1:D"]);
+  });
+
+  it("leaves the input untouched", () => {
+    const before = papers.map((paper) => paper.key);
+    keys("year");
+    expect(papers.map((paper) => paper.key)).toEqual(before);
+  });
+});
+
 describe("parseCanvasDocument", () => {
   const valid = {
     schema: 1, id: "canvas_0123456789ab", name: " Thesis ", createdAt: 1, updatedAt: 2,
@@ -125,7 +164,46 @@ describe("parseCanvasDocument", () => {
   });
 });
 
+describe("ghostPapers", () => {
+  it("offers link partners off the canvas in both directions, with every canvas anchor", () => {
+    const nodes = new Set(["A", "B"]);
+    const links = [
+      { citing: "A", cited: "K" },
+      { citing: "B", cited: "K" },
+      { citing: "J", cited: "A" },
+      { citing: "A", cited: "B" },
+      { citing: "X", cited: "Y" },
+      { citing: "A", cited: "A" },
+    ];
+    expect(ghostPapers(nodes, links, new Set(), 10)).toEqual([
+      { key: "J", anchors: ["A"] },
+      { key: "K", anchors: ["A", "B"] },
+    ]);
+  });
+
+  it("leaves out hidden and refused papers and stops at the limit", () => {
+    const nodes = new Set(["A"]);
+    const links = ["K", "L", "M", "N"].map((cited) => ({ citing: "A", cited }));
+    expect(ghostPapers(nodes, links, new Set(["K"]), 10, (key) => key !== "M").map((each) => each.key)).toEqual(["L", "N"]);
+    expect(ghostPapers(nodes, links, new Set(), 2).map((each) => each.key)).toEqual(["K", "L"]);
+    expect(ghostPapers(new Set(), links, new Set(), 10)).toEqual([]);
+  });
+});
+
 describe("geometry", () => {
+  it("fans ghosts out beside their anchor, facing away from the middle", () => {
+    const anchor = { x: 100, y: 0 };
+    const places = ghostPlaces(anchor, { x: 0, y: 0 }, 3, 50);
+    expect(places).toHaveLength(3);
+    for (const place of places) {
+      expect(place.x).toBeGreaterThan(anchor.x);
+      expect(Math.hypot(place.x - anchor.x, place.y - anchor.y)).toBeCloseTo(50);
+    }
+    expect(places[1].y).toBeCloseTo(0);
+    const crowded = ghostPlaces(anchor, anchor, 7, 50);
+    expect(Math.hypot(crowded[6].x - anchor.x, crowded[6].y - anchor.y)).toBeGreaterThan(50);
+  });
+
   it("places papers around a centre, apart from each other and from existing nodes", () => {
     const center = { x: 0, y: 0 };
     const spacing = 60;

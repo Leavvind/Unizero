@@ -224,6 +224,88 @@ export function nodeRadius(degree: number): number {
   return Math.min(14, NODE_RADIUS + Math.sqrt(Math.max(0, degree)) * 2);
 }
 
+/** Orders of the canvas's paper list. */
+export type CanvasListSort = "author" | "title" | "year" | "added" | "modified" | "linked";
+
+export const CANVAS_LIST_SORTS: readonly CanvasListSort[] = ["author", "title", "year", "added", "modified", "linked"];
+
+/** What the paper list sorts a paper by. */
+export interface CanvasListEntry {
+  key: string;
+  /** `Smith et al. (2014)`; empty when the paper has neither authors nor year. */
+  credit: string;
+  title: string;
+  year?: string;
+  /** Epoch ms the item was added to Zotero. */
+  dateAdded?: number;
+  /** Epoch ms the item itself last changed in Zotero. */
+  dateModified?: number;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Text order with empty values last, so papers missing the field do not lead the list. */
+function byText(left: string, right: string): number {
+  if (!left || !right) { return Number(!left) - Number(!right); }
+  return collator.compare(left, right);
+}
+
+/** Descending number order with missing values last. */
+function byNewer(left: number | undefined, right: number | undefined): number {
+  if (left === undefined || right === undefined) { return Number(left === undefined) - Number(right === undefined); }
+  return right - left;
+}
+
+/** Papers each paper is linked with through Raw / Canvas, either direction. */
+export function linkCounts(links: Iterable<CanvasPair>): Map<string, number> {
+  const partners = new Map<string, Set<string>>();
+  const add = (from: string, to: string) => {
+    let set = partners.get(from);
+    if (!set) { partners.set(from, set = new Set()); }
+    set.add(to);
+  };
+  for (const { citing, cited } of links) {
+    if (citing === cited) { continue; }
+    add(citing, cited);
+    add(cited, citing);
+  }
+  return new Map([...partners].map(([key, set]) => [key, set.size]));
+}
+
+/**
+ * The paper list in `sort` order: `author` and `title` A–Z, `year`, `added` and
+ * `modified` newest first, `linked` by Raw / Canvas partners. Papers missing the sort field go
+ * last; ties fall back to author, then title, then key.
+ */
+export function sortCanvasList<T>(
+  papers: readonly T[],
+  sort: CanvasListSort,
+  entry: (paper: T) => CanvasListEntry,
+  links: Iterable<CanvasPair> = [],
+): T[] {
+  const counts = sort === "linked" ? linkCounts(links) : undefined;
+  const byAuthor = (left: CanvasListEntry, right: CanvasListEntry) => byText(left.credit, right.credit)
+    || byText(left.title, right.title) || left.key.localeCompare(right.key);
+  const order: Record<CanvasListSort, (left: CanvasListEntry, right: CanvasListEntry) => number> = {
+    author: byAuthor,
+    title: (left, right) => byText(left.title, right.title) || byAuthor(left, right),
+    year: (left, right) => byNewer(yearNumber(left.year), yearNumber(right.year)) || byAuthor(left, right),
+    added: (left, right) => byNewer(left.dateAdded, right.dateAdded) || byAuthor(left, right),
+    modified: (left, right) => byNewer(left.dateModified, right.dateModified) || byAuthor(left, right),
+    linked: (left, right) => (counts!.get(right.key) || 0) - (counts!.get(left.key) || 0) || byAuthor(left, right),
+  };
+  const compare = order[sort] || byAuthor;
+  return papers
+    .map((paper) => ({ paper, entry: entry(paper) }))
+    .sort((left, right) => compare(left.entry, right.entry))
+    .map((each) => each.paper);
+}
+
+function yearNumber(year?: string): number | undefined {
+  const match = year?.match(/\d{3,4}/);
+  return match ? Number(match[0]) : undefined;
+}
+
 /**
  * List rows to highlight for the selected paper: the papers it cites that are not
  * on the canvas yet — `link` when its Raw or Canvas links them, else `bibliography`.
@@ -251,7 +333,68 @@ export function linkedPapers(key: string, links: readonly CanvasPair[]): string[
   return [...out].sort();
 }
 
+/** A paper off the canvas that a canvas paper's Raw / Canvas links (either way): drawn as a ghost. */
+export interface GhostPaper {
+  key: string;
+  /** The canvas papers it is linked with, sorted; the ghost sits beside the first. */
+  anchors: string[];
+}
+
+/**
+ * Ghosts for the Raw / Canvas link partners of canvas papers that are not on the
+ * canvas themselves, leaving out `hidden` (removed from the canvas this session) and
+ * whatever `accept` refuses. Sorted by key; at most `limit`. Ghosts are a suggestion
+ * only: nothing about them is saved.
+ */
+export function ghostPapers(
+  nodes: ReadonlySet<string>,
+  links: readonly CanvasPair[],
+  hidden: ReadonlySet<string>,
+  limit: number,
+  accept: (key: string) => boolean = () => true,
+): GhostPaper[] {
+  const anchors = new Map<string, Set<string>>();
+  const note = (ghost: string, anchor: string) => {
+    if (ghost === anchor || nodes.has(ghost) || hidden.has(ghost)) { return; }
+    let set = anchors.get(ghost);
+    if (!set) { anchors.set(ghost, set = new Set()); }
+    set.add(anchor);
+  };
+  for (const pair of links) {
+    if (nodes.has(pair.citing)) { note(pair.cited, pair.citing); }
+    if (nodes.has(pair.cited)) { note(pair.citing, pair.cited); }
+  }
+  const out: GhostPaper[] = [];
+  for (const key of [...anchors.keys()].sort()) {
+    if (out.length >= Math.max(0, limit)) { break; }
+    if (!accept(key)) { continue; }
+    out.push({ key, anchors: [...anchors.get(key)!].sort() });
+  }
+  return out;
+}
+
 interface Point { x: number; y: number }
+
+/**
+ * Places for `count` ghosts beside `anchor`, fanned out on the side facing away from
+ * `away` (usually the middle of the canvas), further rows outward when crowded.
+ */
+export function ghostPlaces(anchor: Point, away: Point, count: number, distance = LINK_DISTANCE * 0.8): Point[] {
+  const dx = anchor.x - away.x, dy = anchor.y - away.y;
+  const base = Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : -Math.PI / 2;
+  const perRow = 5;
+  const step = 0.5;
+  const out: Point[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const row = Math.floor(index / perRow);
+    const inRow = Math.min(perRow, count - row * perRow);
+    const slot = index % perRow;
+    const angle = base + (slot - (inRow - 1) / 2) * step;
+    const radius = distance * (1 + row * 0.55);
+    out.push({ x: anchor.x + Math.cos(angle) * radius, y: anchor.y + Math.sin(angle) * radius });
+  }
+  return out;
+}
 
 /**
  * Free places for `count` papers around `center`, on rings growing outward, at least
