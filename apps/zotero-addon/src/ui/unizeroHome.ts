@@ -38,6 +38,10 @@
  *   no hook for stops the restore there. So each window's `Zotero_Tabs.getState` is
  *   wrapped to leave the tab out of the saved session (unwrapped on unload), and where
  *   the tab-hook table exists it registers hooks that drop a stray saved tab.
+ * - Zotero moves a tab to another window only through its type's `moveToNewWindow`
+ *   (dragged out, or the tab menu) and `transfer` (dropped on another window's tab bar)
+ *   hooks. Both carry the scope, surface and paper page; `restoreState` opens a tab only
+ *   for that moved state, and a new window opens it once the add-on registers there.
  * - Tab types are split on "-" by Zotero, so the type has none. The internal type
  *   stays `unizeroHome` (renaming it would orphan saved state; AGENTS.md "Stable state").
  * - Zotero 9+ can hold several library views per window, each with its own items
@@ -189,6 +193,16 @@ interface HomeView {
     surface: HTMLElement;
     page: HTMLElement;
   };
+}
+
+/** What a tab moved to another window carries there: its scope, surface and paper page. */
+interface MovedState {
+  moved: true;
+  libraryID: number;
+  collectionKey: string;
+  subcollections: boolean;
+  mode: HomeMode;
+  paper?: string;
 }
 
 interface WindowHooks {
@@ -351,6 +365,8 @@ function emptyPage(scopedKey: string, slot: PageSlot): PaperPage {
 export class UnizeroHome {
   private readonly views = new Map<Window, HomeView>();
   private readonly hooks = new Map<Window, WindowHooks>();
+  /** Windows opened for a torn-off tab, and the state to open it with once they register. */
+  private readonly pendingMoves = new Map<Window, MovedState>();
   private observerID?: string;
   private reloadTimer?: ReturnType<typeof setTimeout>;
   private unsubscribeVault?: () => void;
@@ -364,6 +380,11 @@ export class UnizeroHome {
     this.guardSession(win);
     this.addButtons(win);
     this.observe();
+    const moved = this.pendingMoves.get(win);
+    if (moved) {
+      this.pendingMoves.delete(win);
+      this.open(win, { state: moved });
+    }
   }
 
   public unregister(win: Window): void {
@@ -376,29 +397,35 @@ export class UnizeroHome {
 
   public shutdown(): void {
     for (const win of [...this.hooks.keys(), ...this.views.keys()]) { this.unregister(win); }
+    this.pendingMoves.clear();
     this.unobserve();
   }
 
-  /** Open Uniconnection in `win`, or switch to its tab. */
-  public open(win: Window): void {
+  /**
+   * Open Uniconnection in `win`, or switch to its tab; `state` comes from a tab moved
+   * here from another window. Returns the tab's id.
+   */
+  public open(win: Window, options: { index?: number; state?: MovedState } = {}): string | undefined {
     const tabs = (win as any).Zotero_Tabs;
-    if (!tabs?.add) { return; }
+    if (!tabs?.add) { return undefined; }
     const existing = this.views.get(win);
     if (existing) {
       tabs.select(existing.tabID);
-      this.reshow(existing);
-      return;
+      if (options.state) { this.applyMoved(existing, options.state); } else { this.reshow(existing); }
+      return existing.tabID;
     }
     const { id, container } = tabs.add({
       type: TAB_TYPE,
       title: t("title", "Uniconnection"),
       data: {},
       select: true,
+      ...(options.index !== undefined ? { index: options.index } : {}),
       onClose: () => this.forget(win),
     });
     const view = this.mount(win, id, container as HTMLElement);
     this.views.set(win, view);
-    void this.load(view);
+    if (options.state) { this.applyMoved(view, options.state); } else { void this.load(view); }
+    return id;
   }
 
   /** Open Uniconnection on `item`'s paper page (the item context menu). */
@@ -412,11 +439,48 @@ export class UnizeroHome {
 
   // ------------------------------------------------------------------ host
 
-  private close(win: Window): void {
+  private close(win: Window, options?: { skipHistory: boolean; skipFocus: boolean }): void {
     const view = this.views.get(win);
     if (!view) { return; }
     this.forget(win);
-    try { (win as any).Zotero_Tabs?.close?.(view.tabID); } catch { /* window closing */ }
+    try { (win as any).Zotero_Tabs?.close?.(view.tabID, options); } catch { /* window closing */ }
+  }
+
+  /** The state a moved tab takes to its new window. */
+  private movedState(view: HomeView): MovedState {
+    return {
+      moved: true,
+      libraryID: view.libraryID,
+      collectionKey: view.collectionKey,
+      subcollections: view.subcollections,
+      mode: view.mode,
+      ...(view.tab.page ? { paper: view.tab.page.scopedKey } : {}),
+    };
+  }
+
+  private applyMoved(view: HomeView, state: MovedState): void {
+    view.libraryID = Number(state.libraryID) || Zotero.Libraries.userLibraryID;
+    view.collectionKey = String(state.collectionKey || "");
+    view.subcollections = Boolean(state.subcollections);
+    view.selected = undefined;
+    this.setMode(view, state.mode === "canvas" ? "canvas" : "overview");
+    void this.load(view);
+    if (state.paper) { this.showPaper(view, view.tab, String(state.paper)); }
+  }
+
+  /**
+   * Drag the tab out of the window (or "Move to New Window"): close it here and open it
+   * in a new window once the add-on registers there.
+   */
+  private moveToNewWindow(win: Window, geometry?: unknown): void {
+    const view = this.views.get(win);
+    const openMainWindow = (Zotero as any).openMainWindow as ((args?: unknown) => Window | null) | undefined;
+    if (!view || typeof openMainWindow !== "function") { return; }
+    const state = this.movedState(view);
+    // A moved tab isn't reopenable here, and the window it goes to takes focus.
+    this.close(win, { skipHistory: true, skipFocus: true });
+    const target = openMainWindow.call(Zotero, geometry ? { geometry } : undefined);
+    if (target) { this.pendingMoves.set(target, state); }
   }
 
   private forget(win: Window): void {
@@ -448,10 +512,28 @@ export class UnizeroHome {
     const table = tabs?.tabHooks as Record<string, Record<string, unknown>> | undefined;
     if (table && typeof table === "object") {
       const drop = {
-        // A saved tab (from an older build, or a crash) is skipped, not restored.
-        restoreState: async () => ({}),
+        // A saved tab (from an older build, or a crash) is skipped, not restored; a tab
+        // moved here from another window (see `transfer`) is opened with its state.
+        restoreState: async (tab: { data?: Partial<MovedState> } | undefined, index?: number) => {
+          if (!tab?.data?.moved) { return {}; }
+          const id = this.open(win, { index, state: tab.data as MovedState });
+          return id ? { id } : {};
+        },
         // Reopening a closed tab opens a fresh one.
         undoClose: async () => { this.open(win); },
+        // Dropped on another window's tab bar: what that window's restoreState opens.
+        transfer: (tab: { title?: string }) => {
+          const view = this.views.get(win);
+          return {
+            type: TAB_TYPE,
+            title: tab?.title || t("title", "Uniconnection"),
+            data: view ? this.movedState(view) : { moved: true },
+          };
+        },
+        // Dragged out of the window, or "Move to New Window".
+        moveToNewWindow: async (_tab: unknown, _index: unknown, options?: { geometry?: unknown }) => {
+          this.moveToNewWindow(win, options?.geometry);
+        },
       } as Record<string, unknown>;
       for (const [action, hook] of Object.entries(drop)) {
         table[action] ||= {};

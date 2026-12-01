@@ -43,6 +43,7 @@ export function isCaptureMode(value: unknown): value is CaptureMode {
 
 export class CanvasCapture {
   private lastClipboardText = "";
+  private focusedAtLastPoll = false;
   private pollTimer: number | null = null;
   private statusBarItem: HTMLElement | null = null;
 
@@ -134,6 +135,7 @@ export class CanvasCapture {
     if (this.pollTimer !== null) { return; }
     // Don't paste what was copied before the switch.
     this.lastClipboardText = clipboard.readText();
+    this.focusedAtLastPoll = obsidianHasFocus();
     this.pollTimer = window.setInterval(() => this.pollClipboard(), POLL_INTERVAL);
   }
 
@@ -151,9 +153,17 @@ export class CanvasCapture {
 
   private pollClipboard(): void {
     try {
+      // Obsidian kept focus since the last poll, so the copy or cut happened here
+      // (moving or editing text). Canvas Card editors live in iframes whose copy
+      // events never reach `ignoreOwnCopy`, so focus is the reliable signal.
+      const focused = obsidianHasFocus();
+      const copiedInObsidian = focused && this.focusedAtLastPoll;
+      this.focusedAtLastPoll = focused;
+
       const text = clipboard.readText();
       if (!text || text === this.lastClipboardText) { return; }
       this.lastClipboardText = text;
+      if (copiedInObsidian) { return; }
 
       const excerpt = parseZoteroExcerpt(text);
       if (!excerpt) { return; }
@@ -255,6 +265,11 @@ function focusedEditor(): EditorView | null {
   const editor = EditorView.findFromDOM(element as HTMLElement);
   // Only Obsidian's own note and Card editors carry editor info.
   return editor?.state.field(editorInfoField, false) ? editor : null;
+}
+
+/** True while any Obsidian window, including a focused Card iframe inside it, has focus. */
+function obsidianHasFocus(): boolean {
+  return activeDocument.hasFocus();
 }
 
 function targetName(editor: EditorView): string {

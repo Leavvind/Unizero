@@ -127,3 +127,5 @@ pre-0.11.0 are plain text.
 - **Canvas capture:** converts copied/dropped Zotero annotations into `Quoted text [Author, year](zotero://open-pdf/...)`
   (plus comment). Modes via `Capture:` status bar, commands, or Settings: **Auto capture
   into the edited Card or note**, **Selected Card paste and drop**, or **Off** (default).
+  Auto capture only reacts to annotations copied while Obsidian is in the background, so
+  copying or cutting an excerpt inside Obsidian to move it never re-inserts it.
