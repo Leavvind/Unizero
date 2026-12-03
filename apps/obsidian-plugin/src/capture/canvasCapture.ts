@@ -1,37 +1,36 @@
 /**
- * Canvas capture: MarginNote-style excerpting into Canvas text Cards and Markdown
- * notes. Everything is registered through the plugin, so unloading it releases all of it.
+ * Canvas capture: MarginNote-style excerpting of Zotero annotations into Canvas
+ * text Cards and Markdown notes, plus merging the many small Cards that makes.
+ * Everything is registered through the plugin, so unloading it releases all of it.
  */
 
 import { EditorView } from "@codemirror/view";
 import { clipboard } from "electron";
-import { ItemView, Menu, Notice, editorInfoField } from "obsidian";
+import { ItemView, Menu, Notice, editorInfoField, type EventRef, type WorkspaceLeaf } from "obsidian";
 import type UnizeroPlugin from "../main";
 import {
-  appendToTextCard,
-  getCardElement,
-  isTextCardData,
-  type AppendStatus,
+  addCardToMap,
+  mergeSelectedCards,
+  selectedTextCardCount,
   type CanvasEditorInfo,
-  type CanvasTextCard,
+  type CanvasRuntime,
   type CanvasView,
-  type SelectedCardContext,
 } from "./canvasCard";
 import { formatExcerpt, parseZoteroExcerpt } from "./excerpt";
 
-export type CaptureMode = "editor" | "selected" | "off";
+export type CaptureMode = "editor" | "map" | "off";
 
-export const CAPTURE_MODES: readonly CaptureMode[] = ["editor", "selected", "off"];
+export const CAPTURE_MODES: readonly CaptureMode[] = ["editor", "map", "off"];
 
 export const CAPTURE_MODE_LABELS: Record<CaptureMode, string> = {
   editor: "Auto capture into the edited Card or note",
-  selected: "Selected Card paste and drop",
+  map: "Add to the map: a new Card in the open Canvas",
   off: "Off",
 };
 
 const STATUS_LABELS: Record<CaptureMode, string> = {
   editor: "Capture: Auto",
-  selected: "Capture: Selected Card",
+  map: "Capture: Map",
   off: "Capture: Off",
 };
 
@@ -46,6 +45,7 @@ export class CanvasCapture {
   private focusedAtLastPoll = false;
   private pollTimer: number | null = null;
   private statusBarItem: HTMLElement | null = null;
+  private lastCanvasLeaf: WorkspaceLeaf | null = null;
 
   constructor(private readonly plugin: UnizeroPlugin) {}
 
@@ -56,8 +56,8 @@ export class CanvasCapture {
   register(): void {
     const { plugin } = this;
 
-    plugin.registerDomEvent(document, "paste", (event) => this.handlePaste(event), true);
-    plugin.registerDomEvent(document, "drop", (event) => this.handleDrop(event), true);
+    this.trackCanvasLeaves();
+    this.registerMerge();
     plugin.registerDomEvent(document, "copy", () => this.ignoreOwnCopy());
     plugin.registerDomEvent(document, "cut", () => this.ignoreOwnCopy());
     plugin.register(() => this.stopPolling());
@@ -82,6 +82,11 @@ export class CanvasCapture {
       callback: () => { void this.setMode(this.mode === "editor" ? "off" : "editor"); },
     });
     plugin.addCommand({
+      id: "capture-toggle-map",
+      name: "Canvas capture: Toggle Add to the map",
+      callback: () => { void this.setMode(this.mode === "map" ? "off" : "map"); },
+    });
+    plugin.addCommand({
       id: "capture-cycle-mode",
       name: "Canvas capture: Cycle mode",
       callback: () => { void this.cycleMode(); },
@@ -90,9 +95,14 @@ export class CanvasCapture {
       id: "capture-show-status",
       name: "Canvas capture: Show status",
       callback: () => {
-        const target = focusedEditor();
-        const editor = target ? `editing ${targetName(target)}` : "no Card or note is being edited";
-        new Notice(`UniZero Canvas capture: ${CAPTURE_MODE_LABELS[this.mode]}; ${editor}.`, 6000);
+        let target = "";
+        if (this.mode === "editor") {
+          const editor = focusedEditor();
+          target = editor ? `; editing ${targetName(editor)}` : "; no Card or note is being edited";
+        } else if (this.mode === "map") {
+          target = this.targetCanvas() ? "; a Canvas is open" : "; no Canvas is open";
+        }
+        new Notice(`UniZero Canvas capture: ${CAPTURE_MODE_LABELS[this.mode]}${target}.`, 6000);
       },
     });
   }
@@ -125,10 +135,10 @@ export class CanvasCapture {
     this.statusBarItem?.setText(STATUS_LABELS[this.mode]);
   }
 
-  // --- Auto capture into the edited Card or note --------------------------
+  // --- Clipboard polling: auto capture and Add to the map -----------------
 
   private syncPolling(): void {
-    if (this.mode !== "editor") {
+    if (this.mode === "off") {
       this.stopPolling();
       return;
     }
@@ -168,6 +178,11 @@ export class CanvasCapture {
       const excerpt = parseZoteroExcerpt(text);
       if (!excerpt) { return; }
 
+      if (this.mode === "map") {
+        this.addToMap(formatExcerpt(excerpt));
+        return;
+      }
+
       const editor = focusedEditor();
       if (!editor) {
         new Notice("UniZero: Zotero annotation copied, but no Canvas Card or note is being edited.");
@@ -188,66 +203,90 @@ export class CanvasCapture {
     }
   }
 
-  // --- Selected Card paste and drop --------------------------------------
-
-  private handlePaste(event: ClipboardEvent): void {
-    if (this.mode !== "selected") { return; }
-    const target = asElement(event.target);
-    if (isEditable(target)) { return; }
-
-    const text = event.clipboardData?.getData("text/plain");
-    if (!text) { return; }
-    const context = this.singleSelectedTextCard();
-    if (!context) { return; }
-    // Only a paste aimed at the Canvas or at nothing in particular.
-    const container = this.activeCanvasView()?.containerEl;
-    if (target && target !== context.document.body && !container?.contains(target)) { return; }
-
-    const status = appendToTextCard(context, text);
-    if (status === "ignored") { return; }
-    event.preventDefault();
-    event.stopPropagation();
-    reportAppend(status, "Pasted");
+  private addToMap(text: string): void {
+    const canvas = this.targetCanvas();
+    if (!canvas) {
+      new Notice("UniZero: Zotero annotation copied, but no Canvas is open to add it to.");
+      return;
+    }
+    const status = addCardToMap(canvas, text);
+    if (status === "inserted") {
+      new Notice("UniZero: excerpt added to the Canvas as a new Card.");
+    } else if (status === "unsupported") {
+      new Notice("UniZero: this version of Canvas offers no way to add a Card.");
+    } else {
+      new Notice("UniZero: could not add the excerpt; see the developer console.");
+    }
   }
 
-  private handleDrop(event: DragEvent): void {
-    if (this.mode !== "selected") { return; }
-    if (event.dataTransfer?.files.length) { return; }
+  // --- Merge Cards -------------------------------------------------------
 
-    const text = event.dataTransfer?.getData("text/plain");
-    if (!text) { return; }
-    const context = this.singleSelectedTextCard();
-    if (!context) { return; }
+  private registerMerge(): void {
+    const { plugin } = this;
+    plugin.addCommand({
+      id: "canvas-merge-cards",
+      name: "Canvas: Merge selected Cards",
+      checkCallback: (checking) => {
+        const canvas = activeCanvas(plugin);
+        if (!canvas || selectedTextCardCount(canvas) < 2) { return false; }
+        if (!checking) { mergeAndReport(canvas); }
+        return true;
+      },
+    });
 
-    // Only a drop onto the selected Card itself; elsewhere Canvas makes a new Card.
-    const dropCard = asElement(event.target)?.closest<HTMLElement>(".canvas-node");
-    const selectedCard = getCardElement(context.card, context.document);
-    if (!dropCard || !selectedCard || dropCard !== selectedCard) { return; }
-
-    const status = appendToTextCard(context, text);
-    if (status === "ignored") { return; }
-    event.preventDefault();
-    event.stopPropagation();
-    reportAppend(status, "Dropped");
+    // Undocumented: the menu Canvas shows above a selection.
+    const on = plugin.app.workspace.on.bind(plugin.app.workspace) as unknown as (
+      name: string,
+      callback: (menu: Menu, canvas: CanvasRuntime) => void,
+    ) => EventRef;
+    plugin.registerEvent(on("canvas:selection-menu", (menu, canvas) => {
+      if (selectedTextCardCount(canvas) < 2) { return; }
+      menu.addItem((item) => item
+        .setTitle("Merge Cards")
+        .setIcon("combine")
+        .onClick(() => mergeAndReport(canvas)));
+    }));
   }
 
-  private activeCanvasView(): CanvasView | null {
-    const view = this.plugin.app.workspace.getActiveViewOfType(ItemView);
-    return view?.getViewType() === "canvas" ? view as CanvasView : null;
+  // --- Canvas targets ------------------------------------------------------
+
+  private trackCanvasLeaves(): void {
+    const { workspace } = this.plugin.app;
+    const remember = (leaf: WorkspaceLeaf | null) => {
+      if (leaf?.view.getViewType() === "canvas") { this.lastCanvasLeaf = leaf; }
+    };
+    remember(workspace.getMostRecentLeaf());
+    this.plugin.registerEvent(workspace.on("active-leaf-change", remember));
+    this.plugin.register(() => { this.lastCanvasLeaf = null; });
   }
 
-  private singleSelectedTextCard(): SelectedCardContext | null {
-    const view = this.activeCanvasView();
-    if (!view?.canvas) { return null; }
+  /** The active Canvas, or the one last active while Obsidian sits behind Zotero. */
+  private targetCanvas(): CanvasRuntime | null {
+    const active = activeCanvas(this.plugin);
+    if (active) { return active; }
+    const leaf = this.lastCanvasLeaf;
+    if (!leaf || !this.plugin.app.workspace.getLeavesOfType("canvas").includes(leaf)) { return null; }
+    return (leaf.view as CanvasView).canvas ?? null;
+  }
+}
 
-    const selection = Array.from(view.canvas.selection ?? []);
-    if (selection.length !== 1) { return null; }
+function activeCanvas(plugin: UnizeroPlugin): CanvasRuntime | null {
+  const view = plugin.app.workspace.getActiveViewOfType(ItemView);
+  return view?.getViewType() === "canvas" ? (view as CanvasView).canvas ?? null : null;
+}
 
-    const card = selection[0] as CanvasTextCard;
-    const data = (card.getData?.() ?? null) as Record<string, unknown> | null;
-    if (!isTextCardData(data)) { return null; }
-
-    return { canvas: view.canvas, card, data, document: view.containerEl.ownerDocument };
+function mergeAndReport(canvas: CanvasRuntime): void {
+  const { status, merged } = mergeSelectedCards(canvas);
+  if (status === "merged") {
+    new Notice(`UniZero: merged ${merged} Canvas Cards.`);
+  } else if (status === "too-few") {
+    new Notice("UniZero: select at least two text Cards to merge.");
+  } else if (status === "not-text") {
+    new Notice("UniZero: only text Cards can be merged; deselect files, links, and groups.");
+  } else if (status === "unsupported") {
+    new Notice("UniZero: this version of Canvas offers no way to merge Cards.");
+  } else {
+    new Notice("UniZero: could not merge the Cards; see the developer console.");
   }
 }
 
@@ -277,24 +316,3 @@ function targetName(editor: EditorView): string {
   return info?.node ? "the edited Canvas Card" : "the edited note";
 }
 
-function reportAppend(status: AppendStatus, action: "Pasted" | "Dropped"): void {
-  if (status === "inserted") {
-    new Notice(`UniZero: ${action} onto the end of the selected Canvas Card.`);
-  } else if (status === "unsupported") {
-    new Notice("UniZero: the selected Canvas Card offers no way to write its text.");
-  } else if (status === "error") {
-    new Notice(`UniZero: ${action.toLowerCase()} text could not be added; see the developer console.`);
-  }
-}
-
-function isEditable(element: Element | null): boolean {
-  if (!element) { return false; }
-  if ((element as HTMLElement).isContentEditable) { return true; }
-  return element.closest(".cm-editor, input, textarea, select, [contenteditable]:not([contenteditable='false']), .modal-container") !== null;
-}
-
-function asElement(target: EventTarget | null): Element | null {
-  return target && typeof (target as Element).closest === "function"
-    ? (target as Element)
-    : null;
-}

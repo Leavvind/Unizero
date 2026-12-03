@@ -124,8 +124,20 @@ pre-0.11.0 are plain text.
   re-convert (default or chosen template), **Restore Raw from Raw Backup**, or move Raw /
   Canvas to Zotero's trash (all destructive-looking actions confirm first and use Zotero
   trash). Never rename or delete files directly inside Zotero's `storage/` folder.
-- **Canvas capture:** converts copied/dropped Zotero annotations into `Quoted text [Author, year](zotero://open-pdf/...)`
-  (plus comment). Modes via `Capture:` status bar, commands, or Settings: **Auto capture
-  into the edited Card or note**, **Selected Card paste and drop**, or **Off** (default).
-  Auto capture only reacts to annotations copied while Obsidian is in the background, so
-  copying or cutting an excerpt inside Obsidian to move it never re-inserts it.
+- **Canvas capture:** converts Zotero annotations copied in Zotero into `Quoted text [Author, year](zotero://open-pdf/...)`
+  (plus comment). Modes via `Capture:` status bar, commands, or Settings:
+  - **Auto capture into the edited Card or note** inserts at the cursor of the Canvas Card
+    or note being edited.
+  - **Add to the map** (MarginNote-style) makes a new Card in the open Canvas (or the last
+    active one while Obsidian is behind Zotero): in the middle of the view when nothing is
+    selected, otherwise left-aligned below the selection, moved further down until it
+    overlaps no other Card.
+  - **Off** (default).
+
+  Both capture modes only react to annotations copied while Obsidian is in the background,
+  so copying or cutting an excerpt inside Obsidian to move it never re-inserts it.
+- **Merge Cards:** select two or more text Cards and choose **Merge Cards** in the Canvas
+  selection menu or run **Canvas: Merge selected Cards**. Texts join in reading order (top
+  to bottom, then left to right) into the topmost Card, which keeps its position and color;
+  the others are removed and their connections move onto it. Undo with Canvas's undo.
+  Adding and merging use Canvas internals that Obsidian does not document.

@@ -178,8 +178,11 @@ export class UnizeroSettingTab extends PluginSettingTab {
         "Send Zotero annotations into Canvas text Cards or Markdown notes as "
         + "“excerpt [Author, Year](zotero://…)”. The link records where the excerpt "
         + "came from and is not a citation, so it is not counted in the Links tab. "
-        + "Quicker: click the “Capture:” status bar item, or bind a hotkey to "
-        + "“Canvas capture: Toggle auto capture”.",
+        + "Auto capture inserts at the cursor of the edited Card or note; Add to the map "
+        + "makes a new Card in the open Canvas, below the selected Cards or in the middle "
+        + "of the view. Merge small Cards with “Canvas: Merge selected Cards”. "
+        + "Quicker: click the “Capture:” status bar item, or bind hotkeys to the "
+        + "“Canvas capture: Toggle …” commands.",
       )
       .addDropdown((dropdown) => {
         for (const mode of CAPTURE_MODES) {
