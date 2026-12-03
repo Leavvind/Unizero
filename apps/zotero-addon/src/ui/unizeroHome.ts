@@ -383,7 +383,12 @@ export class UnizeroHome {
     const moved = this.pendingMoves.get(win);
     if (moved) {
       this.pendingMoves.delete(win);
-      this.open(win, { state: moved });
+      // A tab that fails to reopen must not fail the window's registration.
+      try {
+        this.open(win, { state: moved });
+      } catch (error) {
+        ztoolkit.log("[uniconnection] reopening a moved tab failed", error);
+      }
     }
   }
 

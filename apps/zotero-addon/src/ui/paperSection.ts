@@ -107,6 +107,8 @@ export class PaperSection {
   private readonly states = new Map<HTMLElement, SectionState>();
   /** Each main window, with the focus listener that marks the files as possibly changed. */
   private readonly windows = new Map<Window, (event: Event) => void>();
+  /** Documents holding the section's stylesheet: every one the section draws in. */
+  private readonly styled = new Set<Document>();
   private readonly converting = new Set<string>();
   private readonly creating = new Set<string>();
   private unsubscribeVault?: () => void;
@@ -115,7 +117,11 @@ export class PaperSection {
 
   public constructor(private readonly deps: PaperSectionDeps) {}
 
-  /** Per main window: the stylesheet. The section itself is registered once for all windows. */
+  /**
+   * Per main window: the focus listener and the stylesheet. The section itself is
+   * registered once for all windows, so it can draw in a window before (or without)
+   * this running there; `draw` styles its own document too.
+   */
   public register(win: Window): void {
     if (!this.windows.has(win)) {
       const onFocus = (event: Event) => {
@@ -132,7 +138,7 @@ export class PaperSection {
     const onFocus = this.windows.get(win);
     if (onFocus) { win.removeEventListener("focus", onFocus); }
     this.windows.delete(win);
-    win.document.getElementById(STYLE_ID)?.remove();
+    this.removeStyle(win.document);
     for (const body of [...this.states.keys()]) {
       if (body.ownerDocument?.defaultView === win) { this.states.delete(body); }
     }
@@ -146,6 +152,7 @@ export class PaperSection {
     this.unsubscribeVault?.();
     this.unsubscribeVault = undefined;
     for (const win of [...this.windows.keys()]) { this.unregister(win); }
+    for (const doc of [...this.styled]) { this.removeStyle(doc); }
     this.states.clear();
   }
 
@@ -173,6 +180,12 @@ export class PaperSection {
       },
       onDestroy: ({ body }: any) => {
         this.states.delete(body);
+        const doc = body?.ownerDocument as Document | undefined;
+        // A document no main window registered keeps the style only while it shows a section.
+        if (doc && !this.windows.has(doc.defaultView as Window)
+          && ![...this.states.keys()].some((other) => other.ownerDocument === doc)) {
+          this.removeStyle(doc);
+        }
       },
       onItemChange: ({ body, item, tabType, setEnabled }: any) => {
         const paper = SHOWN_TABS.has(tabType) ? paperOf(item) : undefined;
@@ -200,11 +213,19 @@ export class PaperSection {
   }
 
   private addStyle(doc: Document): void {
+    this.styled.add(doc);
     if (doc.getElementById(STYLE_ID)) { return; }
     const style = create(doc, "style");
     style.id = STYLE_ID;
     style.textContent = SECTION_CSS;
     doc.documentElement.appendChild(style);
+  }
+
+  private removeStyle(doc: Document): void {
+    this.styled.delete(doc);
+    try {
+      doc.getElementById(STYLE_ID)?.remove();
+    } catch { /* the document is gone */ }
   }
 
   private state(body: HTMLElement): SectionState {
@@ -267,6 +288,7 @@ export class PaperSection {
       return;
     }
     const doc = body.ownerDocument;
+    this.addStyle(doc);
     const root = create(doc, "div", CLASS);
     root.append(this.toolbar(body, state, item));
     if (state.notice) { root.append(create(doc, "div", `${CLASS}__notice`, state.notice)); }

@@ -53,10 +53,12 @@ const relations: FeatureModule = {
     uniConnectionSync.register();
     addon.api.uniConnectionSync = uniConnectionSync;
     const tab = uniconnection(views);
-    tab.register(win);
-    registerUniConnectionMenu(win, (mainWindow, item) => tab.openPaper(mainWindow, item));
+    // The section first: it already draws in this window (it is registered once for
+    // all windows), so a failure below must not leave it without its stylesheet.
     section ||= new PaperSection({ openPaper: (mainWindow, item) => tab.openPaper(mainWindow, item) });
     section.register(win);
+    registerUniConnectionMenu(win, (mainWindow, item) => tab.openPaper(mainWindow, item));
+    tab.register(win);
   },
   onWindowUnload(win) {
     section?.unregister(win);
