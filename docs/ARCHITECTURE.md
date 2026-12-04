@@ -101,7 +101,7 @@ Invariants:
 - **Capability-announced evolution.** Compatible additions are advertised in `GET /ping`
   `capabilities` (`templates`, `canvas`, `trash`, `restore-raw`, `subcollections`,
   `artifacts`, `markdown-attachments`, `link-sources`, `link-targets`, `excerpts`,
-  `vault-mentions`, `discover`, `import`, `canvas-staging`) without bumping
+  `vault-mentions`, `discover`, `import`, `canvas-staging`, `canvas-staging-skip`) without bumping
   `BRIDGE_API_VERSION`.
 - **Add-on owns attachment rules.** Consumers discover PDFs, `unizero:<kind>` artifacts,
   and linkable Markdown/Canvas files through the bridge—never by walking Zotero storage.
@@ -129,7 +129,7 @@ Invariants:
 | `GET /discover` | Online search (`q`, `limit` ≤ 20) by identifier or Semantic Scholar / OpenAlex; 502 if all fail |
 | `POST /items` | Adds item by identifier (`doi`/`arxiv`/`semanticScholarPaperId`) or returns existing duplicate (200/201; read-only library → 403; serialized per library) |
 | `POST /vault-mentions` | Replaces one Vault's derived paper-link snapshot (`vaultID`, `vaultName`, `mentions`); malformed → 400 |
-| `GET /canvas-staging` | Reads oldest-first staged reader highlights (`limit` ≤ 200) and `pending` count; read-only ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)) |
+| `GET /canvas-staging` | Reads oldest-first staged reader highlights (`limit` ≤ 200; `skip` = `libraryID/itemKey,…` leaves out source papers the plugin cannot write yet) and the total `pending` count; read-only ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)) |
 | `POST /canvas-staging/ack` | Removes written request `ids` (≤ 500) from the staging queue; touches no Zotero item |
 
 The Obsidian plugin keeps its own rebuildable document-link index (Vault events + opt-in
@@ -194,7 +194,7 @@ provider matching and library resolution.
 | Provider responses | Per-item cache shards under the add-on data directory |
 | Reverse-reference index and coupling | Derived in memory from reference shards and excerpt notes |
 | Paper links in Vault notes, for Uniconnection | Obsidian plugin's Vault index; Zotero keeps the last snapshot per Vault in `<dataDir>/unizero/vault-mentions.json` (derived cache) |
-| Highlights linked to a paper in the reader, until Obsidian writes them into the Canvas | `<dataDir>/unizero/canvas-staging.json` (the user's choices, removed only by the plugin's `POST /canvas-staging/ack`) |
+| Highlights linked to a paper in the reader, until Obsidian writes them into the Canvas | `<dataDir>/unizero/canvas-staging.json` (the user's choices, removed only by the plugin's `POST /canvas-staging/ack`; an unreadable file is set aside as `canvas-staging.json.unreadable-<time>`, never overwritten) |
 | Stable external/library paper records | Paper catalog (`<dataDir>/unizero/literature/`, currently write-only) |
 | Conversion templates, jobs, and work files | Paper runtime and runtime home |
 | Published vault Markdown and `uid` frontmatter | User-selected filesystem destination (runtime supplies default `uid`) |

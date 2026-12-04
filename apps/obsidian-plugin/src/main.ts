@@ -119,6 +119,8 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
       this.vaultMentionSync.start();
       this.canvasStaging = new CanvasStagingSync(this);
       this.canvasStaging.start();
+      // Back from staging highlights in Zotero: take them now rather than at the next idle pass.
+      this.registerDomEvent(window, "focus", () => { void this.canvasStaging?.pollNow(); });
       this.registerEvent(this.app.vault.on("create", (file) => {
         if (file instanceof TFile && isIndexedNote(file)) {
           void this.vaultIndex.indexFile(file);
@@ -255,7 +257,10 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
       id: "canvas-staging-now",
       name: "Take highlights linked in Zotero now",
       callback: () => {
-        if (this.canvasStaging) { void this.canvasStaging.pollNow(); } else { new Notice("UniZero is still starting."); }
+        if (!this.canvasStaging) { new Notice("UniZero is still starting."); return; }
+        void this.canvasStaging.pollNow({ retryHeld: true }).then((ran) => {
+          if (!ran) { new Notice("UniZero is already taking highlights from Zotero."); }
+        });
       },
     });
     this.addCommand({

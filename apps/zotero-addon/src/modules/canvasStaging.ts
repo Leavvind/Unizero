@@ -52,6 +52,8 @@ export const STAGING_PAGE_MAX = 200;
 export const STAGING_PAGE_DEFAULT = 50;
 /** Ids one `POST /canvas-staging/ack` accepts. */
 export const MAX_ACK_IDS = 500;
+/** Source papers one `GET /canvas-staging?skip=` leaves out at most. */
+export const MAX_SKIP_SOURCES = 200;
 
 const MAX_TEXT = 20000;
 const MAX_FIELD = 2000;
@@ -59,6 +61,23 @@ const MAX_AUTHORS = 50;
 const KEY = /^[A-Za-z0-9]+$/;
 
 export class StagingError extends Error {}
+
+/** A source paper as `GET /canvas-staging?skip=` names it: `libraryID/itemKey`. */
+export function stagedSourceKey(source: PaperRef): string {
+  return `${source.libraryID}/${source.itemKey}`;
+}
+
+/**
+ * The `skip` parameter of `GET /canvas-staging`: comma-separated source papers whose
+ * requests the plugin cannot write yet, so they do not hide the ones behind them.
+ * Malformed entries are ignored; past MAX_SKIP_SOURCES the rest are.
+ */
+export function parseSkipSources(value: unknown): Set<string> {
+  if (typeof value !== "string" || !value) { return new Set(); }
+  return new Set(value.split(",").map((part) => part.trim())
+    .filter((part) => /^[1-9]\d*\/[A-Za-z0-9]+$/.test(part))
+    .slice(0, MAX_SKIP_SOURCES));
+}
 
 export function stagedHighlightID(source: PaperRef, target: PaperRef, annotationKey: string): string {
   return `${source.libraryID}/${source.itemKey}>${target.libraryID}/${target.itemKey}#${annotationKey}`;
@@ -170,21 +189,32 @@ export class StagingQueue {
     return this.requests.size;
   }
 
-  /** Adds every request or none: past MAX_STAGED, nothing is added. */
-  add(requests: readonly StagedHighlight[]): void {
-    const fresh = new Set(requests.map((request) => request.id).filter((id) => !this.requests.has(id)));
+  /** Throws, changing nothing, when adding `ids` would pass MAX_STAGED. */
+  assertRoom(ids: readonly string[]): void {
+    const fresh = new Set(ids.filter((id) => !this.requests.has(id)));
     if (this.requests.size + fresh.size > MAX_STAGED) {
       fail(`${this.requests.size} highlights are already waiting for Obsidian; open Obsidian with the UniZero plugin to take them.`);
     }
+  }
+
+  /** Adds every request or none: past MAX_STAGED, nothing is added. */
+  add(requests: readonly StagedHighlight[]): void {
+    this.assertRoom(requests.map((request) => request.id));
     for (const request of requests) {
       this.requests.delete(request.id);
       this.requests.set(request.id, request);
     }
   }
 
-  list(limit = STAGING_PAGE_DEFAULT): StagedHighlight[] {
+  /** The oldest `limit` requests, leaving out those of the source papers in `skip`. */
+  list(limit = STAGING_PAGE_DEFAULT, skip: ReadonlySet<string> = new Set()): StagedHighlight[] {
     const count = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, STAGING_PAGE_MAX) : STAGING_PAGE_DEFAULT;
-    return [...this.requests.values()].slice(0, count);
+    const page: StagedHighlight[] = [];
+    for (const request of this.requests.values()) {
+      if (page.length >= count) { break; }
+      if (!skip.has(stagedSourceKey(request.source))) { page.push(request); }
+    }
+    return page;
   }
 
   /** Removes the confirmed requests; unknown ids (already confirmed) are ignored. */

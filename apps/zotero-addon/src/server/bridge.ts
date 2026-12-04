@@ -74,7 +74,7 @@ import { uniConnection } from "../modules/uniConnection";
 import { parseVaultSnapshot, VaultSnapshotError } from "../modules/vaultMentionIndex";
 import { vaultMentions } from "../zotero/vaultMentionStore";
 import { canvasStaging } from "../zotero/canvasStagingStore";
-import { parseAckBody, StagingError } from "../modules/canvasStaging";
+import { parseAckBody, parseSkipSources, StagingError } from "../modules/canvasStaging";
 import { resolveLibraryMembership } from "../modules/literatureRelations";
 import {
   candidateBaseInfo,
@@ -338,6 +338,7 @@ async function handlePing(): Promise<BridgeResponse> {
       "discover",
       "import",
       "canvas-staging",
+      "canvas-staging-skip",
     ],
     ready: Boolean(activeViews()),
   });
@@ -706,12 +707,14 @@ async function handleItems(_query: RequestQuery, body: unknown): Promise<BridgeR
 
 /**
  * Highlights staged in the reader for a paper's Canvas (docs/UNICONNECTION.md §8),
- * oldest first, for the Obsidian plugin to write. Listing them changes nothing:
- * a request stays until `POST /canvas-staging/ack` confirms it.
+ * oldest first, for the Obsidian plugin to write. `skip` (`libraryID/itemKey,…`)
+ * leaves out source papers whose Canvas the plugin cannot write yet, so their
+ * requests do not hide newer ones. Listing changes nothing: a request stays until
+ * `POST /canvas-staging/ack` confirms it.
  */
 async function handleCanvasStaging(query: RequestQuery): Promise<BridgeResponse> {
   const limit = Number(query.limit);
-  return json(200, await canvasStaging.list(Number.isInteger(limit) ? limit : undefined));
+  return json(200, await canvasStaging.list(Number.isInteger(limit) ? limit : undefined, parseSkipSources(query.skip)));
 }
 
 /**

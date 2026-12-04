@@ -7,12 +7,14 @@
  *
  * Local only: the paper's References shard and the library, never a provider. Tables
  * live in memory; a change UniConnection hears of in a table's library (an item, or a
- * References cache) marks it stale, so the next choice reads it again. Everything here
- * is derived and dropped on shutdown.
+ * References cache) marks it stale, so the next choice reads it again. A current table
+ * that lacks a surname a highlight cites only searches for that surname. Everything
+ * here is derived and dropped on shutdown.
  */
 
 import { edgeIdentities } from "../modules/edgeIdentity";
 import {
+  citationKey,
   detectCitations,
   resolveInTextCitation,
   surnameKey,
@@ -48,6 +50,8 @@ interface CitationTable {
 let generation = 0;
 const tables = new Map<string, CitationTable>();
 const pending = new Map<string, Promise<void>>();
+/** Changes heard per library, so a table read while one arrived is born stale. */
+const changes = new Map<number, number>();
 let unsubscribe: (() => void) | undefined;
 
 const paperKey = (item: Zotero.Item) => `${item.libraryID}:${item.key}`;
@@ -57,6 +61,7 @@ const samePaper = (a: PickerPaper, b: PickerPaper) => a.libraryID === b.libraryI
 export function watchCitationCandidates(): void {
   if (unsubscribe) { return; }
   unsubscribe = uniConnection.onChange((libraryID) => {
+    changes.set(libraryID, (changes.get(libraryID) || 0) + 1);
     const prefix = `${libraryID}:`;
     for (const [key, table] of tables) {
       if (key.startsWith(prefix)) { table.stale = true; }
@@ -70,6 +75,7 @@ export function clearCitationCandidates(): void {
   generation += 1;
   tables.clear();
   pending.clear();
+  changes.clear();
 }
 
 function creatorNames(item: Zotero.Item): string[] {
@@ -124,44 +130,67 @@ function missingSurnames(table: CitationTable, citations: readonly InTextCitatio
   return citations.some((citation) => !table.searched.has(surnameKey(citation.first)));
 }
 
-async function buildTable(paper: Zotero.Item, citations: readonly InTextCitation[], gen: number): Promise<void> {
-  const key = paperKey(paper);
-  const previous = tables.get(key);
-  const references = await readReferences(paper);
-  // Surnames an earlier highlight asked for are kept: the table answers them too.
-  const searched = new Map(previous?.searched || []);
-  for (const reference of references) { addSurname(searched, reference.authors[0]); }
-  for (const citation of citations) { addSurname(searched, citation.first); }
-  const items = await itemsByLastName(paper.libraryID, [...new Set(searched.values())]);
-  if (gen !== generation) { return; }
-
-  const byFirst = new Map<string, LibraryWork[]>(), byIdentity = new Map<string, PickerPaper[]>();
-  for (const item of items) {
-    const hit = libraryHit(item);
-    const found: PickerPaper = {
-      libraryID: hit.libraryID,
-      itemKey: hit.itemKey,
-      title: hit.title,
-      authors: hit.authors,
-      ...(hit.year ? { year: hit.year } : {}),
-    };
-    const identifiers = readItemPaperIdentifiers(item);
-    const identities = edgeIdentities({
-      identifiers: { DOI: identifiers.doi, arXiv: identifiers.arxiv, paperID: identifiers.semanticScholarPaperId },
-      title: "",
-      authors: [],
-    });
-    for (const identity of identities) {
-      const list = byIdentity.get(identity);
-      if (!list) { byIdentity.set(identity, [found]); } else if (!list.some((known) => samePaper(known, found))) { list.push(found); }
-    }
-    const authors = creatorNames(item);
-    if (authors.length && hit.year) {
-      const first = surnameKey(authors[0]);
-      byFirst.set(first, [...(byFirst.get(first) || []), { paper: found, title: hit.title, authors, year: hit.year, identities }]);
+/** File a found library item under its first author and every identifier it carries, once each. */
+function fileItem(table: Pick<CitationTable, "byFirst" | "byIdentity">, item: Zotero.Item): void {
+  const hit = libraryHit(item);
+  const found: PickerPaper = {
+    libraryID: hit.libraryID,
+    itemKey: hit.itemKey,
+    title: hit.title,
+    authors: hit.authors,
+    ...(hit.year ? { year: hit.year } : {}),
+  };
+  const identifiers = readItemPaperIdentifiers(item);
+  const identities = edgeIdentities({
+    identifiers: { DOI: identifiers.doi, arXiv: identifiers.arxiv, paperID: identifiers.semanticScholarPaperId },
+    title: "",
+    authors: [],
+  });
+  for (const identity of identities) {
+    const list = table.byIdentity.get(identity);
+    if (!list) { table.byIdentity.set(identity, [found]); } else if (!list.some((known) => samePaper(known, found))) { list.push(found); }
+  }
+  const authors = creatorNames(item);
+  if (authors.length && hit.year) {
+    const first = surnameKey(authors[0]);
+    const list = table.byFirst.get(first) || [];
+    if (!list.some((known) => samePaper(known.paper, found))) {
+      table.byFirst.set(first, [...list, { paper: found, title: hit.title, authors, year: hit.year, identities }]);
     }
   }
-  tables.set(key, { references, searched, byFirst, byIdentity, stale: false });
+}
+
+/**
+ * Read `paper`'s table again when it is missing or stale; otherwise extend the current
+ * one with only the surnames `citations` add, keeping what it found before.
+ */
+async function buildTable(paper: Zotero.Item, citations: readonly InTextCitation[], gen: number): Promise<void> {
+  const key = paperKey(paper);
+  const heard = changes.get(paper.libraryID) || 0;
+  const previous = tables.get(key);
+  const current = previous && !previous.stale ? previous : undefined;
+  const references = current ? current.references : await readReferences(paper);
+  // Surnames an earlier highlight asked for are kept: the table answers them too.
+  const searched = new Map(previous?.searched || []);
+  if (!current) {
+    for (const reference of references) { addSurname(searched, reference.authors[0]); }
+  }
+  for (const citation of citations) { addSurname(searched, citation.first); }
+  const terms = [...new Set([...searched]
+    .filter(([surname]) => !current?.searched.has(surname))
+    .map(([, term]) => term))];
+  const items = terms.length ? await itemsByLastName(paper.libraryID, terms) : [];
+  if (gen !== generation) { return; }
+
+  const table: CitationTable = {
+    references,
+    searched,
+    byFirst: new Map([...(current?.byFirst || [])].map(([name, works]) => [name, [...works]])),
+    byIdentity: new Map([...(current?.byIdentity || [])].map(([identity, papers]) => [identity, [...papers]])),
+    stale: Boolean(current?.stale) || (changes.get(paper.libraryID) || 0) !== heard,
+  };
+  for (const item of items) { fileItem(table, item); }
+  tables.set(key, table);
 }
 
 /**
@@ -190,12 +219,20 @@ export async function prepareCitationCandidates(paper: Zotero.Item, texts: reado
 }
 
 /**
- * The citations in `text` and the papers they name, from `paper`'s table; undefined
- * when the table is unread or has not searched a surname `text` cites.
+ * The citations in `texts` and the papers they name, from `paper`'s table; undefined
+ * when the table is unread or has not searched a surname `texts` cite. Each text is
+ * read on its own, as prepareCitationCandidates reads it, so the end of one
+ * highlight and the start of the next never make a citation together.
  */
-export function resolveCitations(paper: Zotero.Item, text: string): CitationResolution[] | undefined {
+export function resolveCitations(paper: Zotero.Item, texts: readonly string[]): CitationResolution[] | undefined {
   const table = tables.get(paperKey(paper));
-  const citations = detectCitations(text);
+  const seen = new Set<string>();
+  const citations = texts.flatMap((text) => detectCitations(text)).filter((citation) => {
+    const key = citationKey(citation);
+    if (seen.has(key)) { return false; }
+    seen.add(key);
+    return true;
+  });
   if (!table || missingSurnames(table, citations)) { return undefined; }
   return citations.map((citation): CitationResolution => ({
     citation,

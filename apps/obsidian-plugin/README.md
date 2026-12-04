@@ -95,7 +95,8 @@ in place. Design: [UNICONNECTION.md](../../docs/UNICONNECTION.md).
   capture** at cursor or **Add to the map** as a new Canvas Card (default: **Off**).
 - **Highlights linked in Zotero**: polls highlights queued via Zotero reader's
   **Link to…** and appends them into the source paper's Canvas (**Linked papers** Group)
-  without stealing focus
+  without stealing focus; it checks at once when Obsidian regains focus, and
+  **Take highlights linked in Zotero now** also retries papers whose Canvas could not be written
   ([UNICONNECTION.md §8](../../docs/UNICONNECTION.md#8-高亮暂存到-canvas)).
 - **Merge Cards**: joins selected Canvas text Cards in reading order into the topmost
   Card, preserving connections (undoable; uses undocumented Canvas internals).

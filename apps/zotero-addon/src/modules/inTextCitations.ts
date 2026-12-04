@@ -108,6 +108,11 @@ function citationsFrom(authors: string, years: string): InTextCitation[] {
   }));
 }
 
+/** Two citations with the same key name the same work: same authors as cited, same year. */
+export function citationKey(citation: InTextCitation): string {
+  return [normalizeName(citation.first), normalizeName(citation.second || ""), citation.etAl, citation.year].join("|");
+}
+
 /** The citations in `text`, in order of first appearance, each once. */
 export function detectCitations(text: string): InTextCitation[] {
   const found: { at: number; citation: InTextCitation }[] = [];
@@ -127,7 +132,7 @@ export function detectCitations(text: string): InTextCitation[] {
   }
   const seen = new Set<string>();
   return found.sort((a, b) => a.at - b.at).map((entry) => entry.citation).filter((citation) => {
-    const key = [normalizeName(citation.first), normalizeName(citation.second || ""), citation.etAl, citation.year].join("|");
+    const key = citationKey(citation);
     if (seen.has(key)) { return false; }
     seen.add(key);
     return true;

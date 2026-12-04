@@ -142,6 +142,42 @@ describe("taking staged highlights", () => {
     loading.sync.stop();
   });
 
+  it("holds a paper it cannot write, so Zotero leaves its requests out and newer ones get through", async () => {
+    const f = fixture([request(A, "N1")], { path: undefined });
+    await f.sync.pollNow();
+    expect(f.bridge.canvasStaging).toHaveBeenLastCalledWith(50, []);
+    await f.sync.pollNow();
+    expect(f.bridge.canvasStaging).toHaveBeenLastCalledWith(50, ["1/PAPERX01"]);
+    // Asked for explicitly, the held paper is tried again.
+    await f.sync.pollNow({ retryHeld: true });
+    expect(f.bridge.canvasStaging).toHaveBeenLastCalledWith(50, []);
+    // The hold ends on its own.
+    vi.setSystemTime(Date.now() + 61000);
+    await f.sync.pollNow();
+    expect(f.bridge.canvasStaging).toHaveBeenLastCalledWith(50, []);
+    f.sync.stop();
+    expect(f.bridge.ackCanvasStaging).not.toHaveBeenCalled();
+  });
+
+  it("slows down while nothing is staged, and says when a pass is already running", async () => {
+    const f = fixture([]);
+    await f.sync.pollNow();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.bridge.canvasStaging).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(f.bridge.canvasStaging).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.bridge.canvasStaging).toHaveBeenCalledTimes(3);
+
+    let release!: () => void;
+    f.bridge.canvasStaging.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ requests: [], pending: 0 }); }));
+    const first = f.sync.pollNow();
+    expect(await f.sync.pollNow()).toBe(false);
+    release();
+    expect(await first).toBe(true);
+    f.sync.stop();
+  });
+
   it("backs off quietly while Zotero is closed or too old", async () => {
     const f = fixture([]);
     f.bridge.canvasStaging.mockRejectedValue(new BridgeError(0, "Zotero is not reachable"));

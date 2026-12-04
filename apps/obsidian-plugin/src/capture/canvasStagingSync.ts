@@ -10,6 +10,11 @@
  * edited on disk. Neither steals focus. A request is confirmed only after its
  * highlight is in its Card (or was already there), so a failure, a closed Zotero,
  * or a plugin unloaded midway leaves it to the next pass.
+ *
+ * A paper whose Canvas cannot be written for a while (its file is not on this
+ * computer, or an open Canvas cannot take data) is held: later passes ask Zotero to
+ * leave its requests out, so they never hide the requests behind them. With nothing
+ * staged, passes slow down; Obsidian regaining focus asks at once.
  */
 
 import { Notice } from "obsidian";
@@ -24,6 +29,12 @@ import type { PaperRef } from "@unizero/links";
 
 /** While Zotero answers: often enough that a highlight shows up while the user still reads. */
 const ACTIVE_DELAY = 4000;
+/** Nothing staged: each empty pass waits longer, up to the last. */
+const IDLE_DELAYS = [4000, 8000, 15000, 30000];
+/** A paper whose Canvas cannot be written now is left out of passes for this long. */
+const HOLD_DELAY = 60000;
+/** Held papers named to Zotero at most (its `skip` limit). */
+const MAX_HELD = 200;
 /** Right after a full page was taken and more are waiting. */
 const BACKLOG_DELAY = 250;
 /** Zotero not running: back off, so a closed Zotero costs next to nothing. */
@@ -36,6 +47,9 @@ const PAGE = 50;
 /** The Canvas changed under a write; the next pass reads it again. */
 class RetryLater extends Error {}
 
+/** The paper's Canvas cannot be written for a while; its requests are held. */
+class Hold extends Error {}
+
 type CanvasTarget =
   | { state: "open"; canvas: CanvasRuntime }
   | { state: "loading" }
@@ -46,6 +60,10 @@ export class CanvasStagingSync {
   private stopped = false;
   private running = false;
   private failures = 0;
+  /** Empty passes in a row. */
+  private idle = 0;
+  /** Papers (`libraryID/itemKey`) held, until when. */
+  private readonly held = new Map<string, number>();
   /** Papers whose waiting Canvas was announced, so a Canvas that has to wait is reported once. */
   private readonly reported = new Set<string>();
 
@@ -61,12 +79,17 @@ export class CanvasStagingSync {
     this.timer = null;
   }
 
-  /** Ask Zotero now rather than at the next pass. */
-  pollNow(): Promise<void> {
-    if (this.running || this.stopped) { return Promise.resolve(); }
+  /**
+   * Ask Zotero now rather than at the next pass; `retryHeld` also tries the papers
+   * held back. Resolves false when a pass was already running (or sync stopped).
+   */
+  async pollNow(options: { retryHeld?: boolean } = {}): Promise<boolean> {
+    if (this.running || this.stopped) { return false; }
     if (this.timer !== null) { window.clearTimeout(this.timer); }
     this.timer = null;
-    return this.poll();
+    if (options.retryHeld) { this.held.clear(); }
+    await this.poll();
+    return true;
   }
 
   private schedule(delay: number): void {
@@ -78,17 +101,33 @@ export class CanvasStagingSync {
     }, delay);
   }
 
+  /** Papers still held, oldest hold first; expired holds are dropped. */
+  private heldPapers(): string[] {
+    const now = Date.now();
+    for (const [key, until] of this.held) {
+      if (until <= now) { this.held.delete(key); }
+    }
+    return [...this.held.keys()].slice(-MAX_HELD);
+  }
+
   private async poll(): Promise<void> {
     this.running = true;
     let next = ACTIVE_DELAY;
     try {
-      const page = await this.plugin.bridge.canvasStaging(PAGE);
+      const page = await this.plugin.bridge.canvasStaging(PAGE, this.heldPapers());
       this.failures = 0;
-      if (this.stopped || !page.requests.length) { return; }
+      if (!page.requests.length) {
+        next = IDLE_DELAYS[Math.min(this.idle, IDLE_DELAYS.length - 1)];
+        this.idle += 1;
+        return;
+      }
+      this.idle = 0;
+      if (this.stopped) { return; }
       const done = await this.write(page.requests);
       if (this.stopped || !done.length) { return; }
-      const { pending } = await this.plugin.bridge.ackCanvasStaging(done);
-      if (pending > 0 && done.length === page.requests.length) { next = BACKLOG_DELAY; }
+      await this.plugin.bridge.ackCanvasStaging(done);
+      // A full page, all written: more may be waiting right behind it.
+      if (page.requests.length >= PAGE && done.length === page.requests.length) { next = BACKLOG_DELAY; }
     } catch (error) {
       if (error instanceof BridgeError && error.status === 404) {
         next = UNSUPPORTED_DELAY;
@@ -110,15 +149,20 @@ export class CanvasStagingSync {
     const bySource = new Map<string, BridgeStagedHighlight[]>();
     for (const request of requests) {
       const key = `${request.source.libraryID}/${request.source.itemKey}`;
-      bySource.set(key, [...(bySource.get(key) ?? []), request]);
+      const group = bySource.get(key);
+      if (group) { group.push(request); } else { bySource.set(key, [request]); }
     }
     const done: string[] = [];
     for (const [key, group] of bySource) {
       if (this.stopped) { break; }
       try {
         done.push(...await this.writeSource(key, group));
+        this.held.delete(key);
       } catch (error) {
         if (error instanceof RetryLater) { continue; }
+        this.held.delete(key);
+        this.held.set(key, Date.now() + HOLD_DELAY);
+        if (error instanceof Hold) { continue; }
         console.error("UniZero: staged highlights for", key, error);
         this.reportOnce(key, `UniZero: could not add highlights to the Canvas of ${paperLabel(group[0].source)}; see the developer console.`);
       }
@@ -146,7 +190,7 @@ export class CanvasStagingSync {
     const canvas = files.artifacts.find((artifact) => artifact.kind === "canvas");
     if (!canvas?.path) {
       this.reportOnce(key, `UniZero: highlights for the Canvas of ${label} wait until its file is on this computer.`);
-      return [];
+      throw new Hold();
     }
 
     const target = canvasTarget(this.plugin, canvas.path);
@@ -156,7 +200,7 @@ export class CanvasStagingSync {
       const runtime = target.canvas;
       if (!runtime.getData || !runtime.setData) {
         this.reportOnce(key, `UniZero: this version of Canvas cannot take highlights while the Canvas of ${label} is open; close it to let them in.`);
-        return [];
+        throw new Hold();
       }
       outcome = applyStaging(runtime.getData(), source, entries);
       if (outcome.changed) {

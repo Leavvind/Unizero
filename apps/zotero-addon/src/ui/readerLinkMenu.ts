@@ -150,7 +150,7 @@ async function openLinkMenu(
     if (!annotations.length) { return; }
     const texts = annotationTexts(annotations);
     await prepareCitationCandidates(source, texts);
-    const entries = linkMenu(pickerPaper(source), resolveCitations(source, texts.join("\n")));
+    const entries = linkMenu(pickerPaper(source), resolveCitations(source, texts));
     showMenu(reader as ReaderHost, at, entries, (entry) => {
       switch (entry.kind) {
         case "paper":

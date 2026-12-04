@@ -49,7 +49,7 @@ export function linkMenu(
   const entries: LinkMenuEntry[] = [];
   const search: LinkMenuEntry = { kind: "search", label: "Another paper…" };
   if (!resolutions) {
-    return [...entries, { kind: "note", label: "Finding the papers this highlight cites…" }, search];
+    return [...entries, { kind: "note", label: "Could not read the papers this highlight cites" }, search];
   }
   const listed: PickerPaper[] = [], unambiguous: PickerPaper[] = [], opens: LinkMenuEntry[] = [];
   let ambiguous = false;

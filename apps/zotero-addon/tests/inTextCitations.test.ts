@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  citationKey,
   citationNames,
   detectCitations,
   resolveInTextCitation,
@@ -56,6 +57,16 @@ describe("detectCitations", () => {
       .toEqual(["Bali et al. (2021)", "Gebhardt et al. (2005)"]);
     expect(labels("Johnson and So (2012) and (Lee and So, 2015)")).toEqual(["Johnson & So (2012)", "Lee & So (2015)"]);
     expect(labels("as Table (2012) shows, in 2012 prices fell (Section 3) and Cohen and Section (2012)")).toEqual([]);
+  });
+});
+
+describe("citations across highlights", () => {
+  it("never form from the end of one highlight and the start of the next, so each is read alone", () => {
+    const texts = ["as argued by Smith", "(2012) and later Cohen and Lou (2012)."];
+    expect(detectCitations(texts.join("\n")).map((citation) => citation.label)).toContain("Smith (2012)");
+    const separate = texts.flatMap((text) => detectCitations(text));
+    expect(separate.map((citation) => citation.label)).toEqual(["Cohen & Lou (2012)"]);
+    expect(citationKey(detectCitations("Cohen and Lou (2012)")[0])).toBe(citationKey(separate[0]));
   });
 });
 

@@ -5,6 +5,7 @@ import {
   MAX_STAGED,
   pageFromPosition,
   parseAckBody,
+  parseSkipSources,
   parseStagedHighlight,
   stagedHighlightID,
   StagingError,
@@ -102,6 +103,22 @@ describe("staging queue", () => {
     // Replacing a pending request still works.
     queue.add([request("ANNO0", A, { comment: "Again" })]);
     expect(queue.size).toBe(MAX_STAGED);
+    // The same check, asked before anything else is done.
+    expect(() => queue.assertRoom([stagedHighlightID(X, A, "EXTRA001")])).toThrow(StagingError);
+    expect(() => queue.assertRoom([stagedHighlightID(X, A, "ANNO0")])).not.toThrow();
+  });
+
+  it("leaves out the source papers the plugin holds, so they never hide newer requests", () => {
+    const Y = { ...X, itemKey: "PAPERY01" };
+    const queue = new StagingQueue();
+    const stuck = Array.from({ length: 3 }, (_, index) => request(`STUCK00${index}`));
+    const fresh = { ...request("FRESH001"), source: Y, id: stagedHighlightID(Y, A, "FRESH001") };
+    queue.add([...stuck, fresh]);
+    expect(queue.list(2).map((entry) => entry.annotation.key)).toEqual(["STUCK000", "STUCK001"]);
+    const skip = parseSkipSources("1/PAPERX01, bad, 0/ZERO, 1/PAPERX01");
+    expect([...skip]).toEqual(["1/PAPERX01"]);
+    expect(queue.list(2, skip).map((entry) => entry.annotation.key)).toEqual(["FRESH001"]);
+    expect(parseSkipSources(undefined).size).toBe(0);
   });
 
   it("restores a saved queue, dropping entries that no longer parse", () => {

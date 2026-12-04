@@ -80,7 +80,8 @@ export class StagingRefused extends Error {}
 /**
  * Stage `annotations` of `source` (X) for each `target`'s Card in X's Canvas,
  * creating X's empty Canvas first when it has none. All requests are queued
- * together (all or none); returns whether X's Canvas was created.
+ * together (all or none), and a queue that cannot take them refuses before the
+ * Canvas is created; returns whether X's Canvas was created.
  */
 export async function stageHighlights(
   source: Zotero.Item,
@@ -89,15 +90,6 @@ export async function stageHighlights(
 ): Promise<{ canvasCreated: boolean; staged: number }> {
   if (!annotations.length) { throw new StagingRefused("No highlight with text to quote."); }
   if (!targets.length) { return { canvasCreated: false, staged: 0 }; }
-  let canvasCreated = false;
-  try {
-    canvasCreated = (await ensureCanvasAttachment(source)).created;
-  } catch (error) {
-    if (!libraryAcceptsFiles(source.libraryID)) {
-      throw new StagingRefused("This library does not allow new attachment files, so the paper cannot have a Canvas.");
-    }
-    throw error;
-  }
   const now = Date.now();
   const from = stagedPaper(source);
   const requests: StagedHighlight[] = [];
@@ -106,6 +98,16 @@ export async function stageHighlights(
     for (const annotation of annotations) {
       requests.push(stagedHighlight(from, to, annotation, now));
     }
+  }
+  await canvasStaging.assertRoom(requests);
+  let canvasCreated = false;
+  try {
+    canvasCreated = (await ensureCanvasAttachment(source)).created;
+  } catch (error) {
+    if (!libraryAcceptsFiles(source.libraryID)) {
+      throw new StagingRefused("This library does not allow new attachment files, so the paper cannot have a Canvas.");
+    }
+    throw error;
   }
   await canvasStaging.add(requests);
   return { canvasCreated, staged: annotations.length };

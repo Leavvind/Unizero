@@ -474,10 +474,15 @@ export class UnizeroBridge {
 
   /**
    * Highlights staged in Zotero's reader for papers' Canvases (`canvas-staging`
-   * capability). Reading them changes nothing; each stays until it is confirmed.
+   * capability), oldest first. Reading them changes nothing; each stays until it is confirmed.
    */
-  canvasStaging(limit?: number): Promise<BridgeCanvasStaging> {
-    return this.get<BridgeCanvasStaging>("canvas-staging", { limit: limit === undefined ? undefined : String(limit) });
+  canvasStaging(limit?: number, skip: readonly string[] = []): Promise<BridgeCanvasStaging> {
+    // `skip` (`libraryID/itemKey`, `canvas-staging-skip` capability) leaves out source papers
+    // whose Canvas cannot be written yet; an add-on without it ignores the parameter.
+    return this.get<BridgeCanvasStaging>("canvas-staging", {
+      limit: limit === undefined ? undefined : String(limit),
+      skip: skip.length ? skip.join(",") : undefined,
+    });
   }
 
   /** Confirm staged highlights once they are in their Canvas; Zotero then forgets them. */
