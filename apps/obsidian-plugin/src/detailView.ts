@@ -2,8 +2,9 @@
  * The right-sidebar Detail pane.
  *
  * The counterpart of a Unizero Home paper tab, reduced to what an editor needs:
- * the paper's own metadata, the jump targets, and three lists:
+ * the paper's own metadata, the jump targets, and four lists:
  *
+ * - Key: the passages the paper's own Raw and Canvas link to the paper itself;
  * - References / Citations: written links out of the paper's Raw and Canvas and into
  *   the paper, recomputed from the shared link index (paperRelations.ts), each split
  *   into Papers (paper-to-paper relations) and Notes (every other indexed link);
@@ -29,7 +30,7 @@ import type UnizeroPlugin from "./main";
 import { occurrenceSnippet } from "./documentLinks";
 import type { LinkOccurrence } from "./linkIndex";
 import { openLinkOccurrence } from "./linkOpening";
-import { noteCitations, noteReferences, paperCitations, paperReferences, pdfAnchorPage, type RelatedNote, type RelatedPaper } from "./paperRelations";
+import { keyPassages, noteCitations, noteReferences, paperCitations, paperReferences, pdfAnchorPage, type RelatedNote, type RelatedPaper } from "./paperRelations";
 import {
   addCanvasItems,
   addRawItems,
@@ -45,9 +46,10 @@ import {
 
 export const DETAIL_VIEW_TYPE = "unizero-detail";
 
-export type DetailTabKind = "references" | "citations" | "bibliography";
+export type DetailTabKind = "key" | "references" | "citations" | "bibliography";
 
 const TABS: { kind: DetailTabKind; label: string }[] = [
+  { kind: "key", label: "Key" },
   { kind: "references", label: "References" },
   { kind: "citations", label: "Citations" },
   { kind: "bibliography", label: "Bibliography" },
@@ -206,6 +208,8 @@ export class UnizeroDetailView extends ItemView {
     if (this.kind === "bibliography") {
       this.renderProviderTabs(container);
       this.renderRelations(container);
+    } else if (this.kind === "key") {
+      this.renderKey(container);
     } else {
       this.renderPaperRelations(container, this.kind);
     }
@@ -453,6 +457,37 @@ export class UnizeroDetailView extends ItemView {
     if (kind === "citations") {
       body.createEl("button", { text: "Insert citation" }).onclick = () => { if (this.ref) { this.plugin.insertCitation(this.ref); } };
     }
+  }
+
+  /** Key (docs/UNICONNECTION.md §1): the passages this paper's own Raw and Canvas link to the paper itself. */
+  private renderKey(container: HTMLElement): void {
+    const body = container.createDiv({ cls: "unizero-detail__list" });
+    const ref = this.ref;
+    if (!ref) { return; }
+    if (!this.plugin.settings.indexZoteroSources) {
+      body.createDiv({
+        cls: "unizero-detail__empty",
+        text: "Key passages come from links this paper's Raw and Canvas make to the paper itself. "
+          + "Turn on “Index Zotero documents” in UniZero settings to see them.",
+      });
+      return;
+    }
+    const index = this.plugin.vaultIndex.links;
+    const passages = keyPassages(index, ref);
+    const coverage = index.coverage;
+    if (!passages.length) {
+      const text = !coverage.lastSuccess && (coverage.state === "unbuilt" || coverage.state === "updating")
+        ? "Indexing Zotero documents…"
+        : coverage.state === "failed" ? `Zotero documents could not be indexed: ${coverage.error || "unknown error"}`
+        : "No Key passages yet. Link a passage in this paper's Raw or Canvas to @ the paper itself to keep it here.";
+      body.createDiv({ cls: "unizero-detail__empty", text });
+      return;
+    }
+    const summary = [`${passages.length} passage${passages.length === 1 ? "" : "s"}`,
+      ["partial", "offline", "failed"].includes(coverage.state) ? `Zotero index ${coverage.state}` : ""];
+    body.createDiv({ cls: "unizero-detail__summary", text: summary.filter(Boolean).join(" · ") });
+    const box = body.createDiv({ cls: "unizero-links__group" });
+    for (const occurrence of passages) { this.renderMention(box, occurrence); }
   }
 
   private sectionTitle(parent: HTMLElement, text: string, count: number): void {

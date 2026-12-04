@@ -133,6 +133,18 @@ describe("UniConnection.retract (ingest is exactly reversible)", () => {
     expect(uc.stats(1)).toEqual(before);
   });
 
+  it("tells change listeners the library of every ingest and retract, built or not", async () => {
+    const { uc, A } = sampleLibrary();
+    const heard: number[] = [];
+    const stop = uc.onChange((libraryID) => heard.push(libraryID));
+    uc.retract(scoped(A));
+    await uc.ingestItem(A, false);
+    expect(heard).toEqual([1, 1]);
+    stop();
+    uc.retract(scoped(A));
+    expect(heard).toEqual([1, 1]);
+  });
+
   it("retracts by numeric item id (delete after the item object is gone)", async () => {
     const { uc, A, B } = sampleLibrary();
     await uc.relationsOf(B); // build so the id → scoped map is populated

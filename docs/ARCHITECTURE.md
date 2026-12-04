@@ -94,55 +94,47 @@ Invariants:
 
 - **Mostly read-only and non-destructive.** GET endpoints never mutate Zotero or the
   catalog. POST endpoints act only on a paper's own conversion or Raw/Canvas attachments
-  and never erase files or write arbitrary content. Three exceptions: `POST
-  /vault-mentions` replaces the plugin's derived snapshot of Vault links in the add-on's
-  own cache and touches no Zotero item; `POST /items` adds one paper by identifier, with
-  metadata the add-on resolves itself, and never edits or removes an existing item;
-  `POST /canvas-staging/ack` only removes requests the plugin has written from the
-  add-on's own staging queue. Bibliographic edits require a separate contract.
-- **Capability-announced evolution.** Compatible endpoints, parameters, and fields are
-  advertised in `GET /ping` `capabilities` (`templates`, `canvas`, `trash`, `restore-raw`,
-  `subcollections`, `artifacts`, `markdown-attachments`, `link-sources`, `link-targets`,
-  `excerpts`, `vault-mentions`, `discover`, `import`, `canvas-staging`) while keeping `BRIDGE_API_VERSION`
-  at 2.
+  without erasing files, with three scoped exceptions: `POST /vault-mentions` replaces a
+  Vault's derived mention snapshot; `POST /items` adds a new item by identifier (metadata
+  resolved by the add-on, never edits/deletes); `POST /canvas-staging/ack` removes written
+  requests from the staging queue.
+- **Capability-announced evolution.** Compatible additions are advertised in `GET /ping`
+  `capabilities` (`templates`, `canvas`, `trash`, `restore-raw`, `subcollections`,
+  `artifacts`, `markdown-attachments`, `link-sources`, `link-targets`, `excerpts`,
+  `vault-mentions`, `discover`, `import`, `canvas-staging`) without bumping
+  `BRIDGE_API_VERSION`.
 - **Add-on owns attachment rules.** Consumers discover PDFs, `unizero:<kind>` artifacts,
-  and linkable Markdown/Canvas files through the bridge rather than inspecting Zotero tags
-  or storage directories. Raw and ordinary Markdown/Canvas attachments qualify as linkable
-  documents; Raw Backup, generated exports, and foreign files do not.
-- **No unbidden network or process startup.** `GET /relations` answers from cache
-  (`loaded: false` on a miss) unless explicit `fetch=1` is passed; `GET /discover` and
-  `POST /items` reach providers only because calling them is the request; `GET /templates`
-  reports `available: false` rather than starting a stopped runtime. Rendering a note
-  never triggers provider calls or conversion.
+  and linkable Markdown/Canvas files through the bridge—never by walking Zotero storage.
+  Raw and ordinary Markdown/Canvas attachments are linkable; Raw Backup and generated
+  exports are not.
+- **No unbidden network or process startup.** `GET /relations` serves cache (`loaded: false`
+  on miss) unless `fetch=1` is passed; `GET /discover` and `POST /items` hit providers only
+  when called; `GET /templates` reports `available: false` if the runtime is stopped.
 - **Durable identity.** Persisted links use `libraryID` + `itemKey`. Citekeys are aliases;
   ambiguity is reported, never resolved silently.
 
 | Endpoint | Key behavior |
 | --- | --- |
 | `GET /ping` | `api` version, `capabilities`, and `ready` state |
-| `GET /paper`, `GET /suggest` | Item metadata and attachment links by `libraryID`+`itemKey` or citekey; free-text search |
-| `GET /collections`, `GET /collection-items` | Libraries, collections, and papers (`subcollections=1` includes descendant collections) |
+| `GET /paper`, `GET /suggest` | Item metadata/attachments by `libraryID`+`itemKey` or citekey; free-text search |
+| `GET /collections`, `GET /collection-items` | Libraries, collections, and papers (`subcollections=1` includes descendants) |
 | `GET /artifacts` | Paper PDFs, `unizero:<kind>` artifacts (with source PDF), and linkable `markdowns` |
-| `GET /link-sources` | Paged snapshot (`scan`, `offset`, `limit`) of linkable Zotero documents; expired scan returns 409, incomplete scan never prunes |
-| `GET /link-target` | Parent-scoped attachment resolution; missing explicit `attachment` returns 404 without fallback |
-| `GET /relations` | Cached `references`, `citations`, or `relation` (`fetch=1` queries providers); includes user `excerpts` even when `loaded: false` |
-| `GET /templates` | Templates of an already-running runtime (`available: false` when stopped) |
-| `POST /convert` | Starts conversion with `conversion.defaultTemplate` or optional `template`; trashes and replaces a Raw whose file is missing |
-| `POST /canvas` | Returns `unizero:canvas`, creating an empty `.canvas` first if absent; accepts no file body |
-| `POST /trash`, `POST /restore-raw` | Moves `kind=raw\|canvas` to Zotero trash; copies Raw Backup into a new Raw and trashes the old one |
-| `GET /discover` | Online search (`q`, `limit` ≤ 20): an exact DOI / arXiv / S2 ID lookup, else Semantic Scholar search with OpenAlex fallback; with `libraryID`, each result's `inLibrary` + `itemKey`; 502 when every provider fails |
-| `POST /items` | JSON body `libraryID`, optional `collectionKey` or `besideItemKey` (file with that item's collections) and `attachments`, and `doi` / `arxiv` / `semanticScholarPaperId` only (other fields 400); returns the existing item (200) or creates one (201) via Zotero's identifier translators, else provider metadata; a title-only duplicate match must agree on year and not contradict any identifier; imports into one library run one at a time; read-only library 403; 502 creates nothing |
-| `POST /vault-mentions` | JSON body: one Vault's full snapshot of paper links in its notes (`vaultID`, `vaultName`, `mentions`); replaces that Vault's previous snapshot; a malformed body is rejected whole (400) |
-| `GET /canvas-staging` | Highlights staged in the reader for papers' Canvases ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)), oldest first (`limit` ≤ 200, default 50), with the `pending` total; reading changes nothing |
-| `POST /canvas-staging/ack` | JSON body `ids` (≤ 500): forgets those requests once the plugin has written them; unknown ids are ignored, a malformed body is 400; touches no Zotero item |
+| `GET /link-sources` | Paged snapshot (`scan`, `offset`, `limit`) of linkable Zotero documents; expired scan → 409 |
+| `GET /link-target` | Parent-scoped attachment resolution; missing explicit `attachment` → 404 (no fallback) |
+| `GET /relations` | Cached `references`, `citations`, or `relation` (`fetch=1` queries providers); always includes `excerpts` |
+| `GET /templates` | Templates from a running runtime (`available: false` when stopped) |
+| `POST /convert` | Starts conversion with default or named template; replaces missing-file Raw via trash |
+| `POST /canvas` | Returns `unizero:canvas`, creating an empty `.canvas` if absent (no file body) |
+| `POST /trash`, `POST /restore-raw` | Moves `raw\|canvas` to Zotero trash; restores Raw from Raw Backup |
+| `GET /discover` | Online search (`q`, `limit` ≤ 20) by identifier or Semantic Scholar / OpenAlex; 502 if all fail |
+| `POST /items` | Adds item by identifier (`doi`/`arxiv`/`semanticScholarPaperId`) or returns existing duplicate (200/201; read-only library → 403; serialized per library) |
+| `POST /vault-mentions` | Replaces one Vault's derived paper-link snapshot (`vaultID`, `vaultName`, `mentions`); malformed → 400 |
+| `GET /canvas-staging` | Reads oldest-first staged reader highlights (`limit` ≤ 200) and `pending` count; read-only ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)) |
+| `POST /canvas-staging/ack` | Removes written request `ids` (≤ 500) from the staging queue; touches no Zotero item |
 
-The Obsidian application layer maintains its own rebuildable document-link index fed by
-Vault events and opt-in Zotero `/link-sources` scans. Vault targets use logical `vaultID`
-+ UID (paths are derived); editing a local attachment happens directly in Obsidian and
-never writes back to the relation cache or Paper catalog. Zotero cannot read the Vault,
-so the plugin (`src/vaultMentionSync.ts`, setting **Show Vault notes in Zotero**) posts
-the paper links in Vault notes to `POST /vault-mentions` after its index settles, and
-only when they changed.
+The Obsidian plugin keeps its own rebuildable document-link index (Vault events + opt-in
+`/link-sources` scans) using logical `vaultID` + UID, and pushes changed Vault paper links
+to `POST /vault-mentions` (`src/vaultMentionSync.ts`) so Zotero can display them.
 
 ## Paper catalog
 
@@ -215,51 +207,25 @@ Exact add-on paths: [Stored state](../apps/zotero-addon/README.md#stored-state).
 
 ## Host surface: Uniconnection
 
-- **Uniconnection** (`src/ui/unizeroHome.ts`, `Zotero_Tabs.add` type `unizeroHome` — the
-  internal type keeps its name, and has no `-` because Zotero splits tab types on
-  hyphens): a main-window tab of paper-to-paper relations. On open, reselect and reload —
-  including 1.5 s after any item, tag or collection change while the tab is visible — it
-  refreshes the memory-only paper-link index (`src/zotero/paperLinkSources.ts`): every Raw /
-  Canvas attachment is listed through `listLinkSources`, checked by attachment version,
-  size and modification time, and only changed files are read and parsed with
-  `packages/links`. Its one surface is the project canvas (`src/ui/projectCanvas.ts`),
-  whose drawer shows the paper page. Provider References are fetched through `views.ts`
-  only on a Fetch References click; `ensureCanvasAttachment` on `+ Canvas` is the tab's
-  only change to Zotero items, and project canvases are the user's own files
-  (`src/projects/projectCanvasStore.ts`). Citations also lists
-  the Vault notes from the plugin's snapshots (`src/zotero/vaultMentionStore.ts`, which
-  reloads open tabs when one arrives) by name only; clicking one opens the note at its
-  first mention through `obsidian://unizero?vault=…&vaultID=…&file=…&line=…&node=…`. A
-  mention's Canvas or Raw button opens the paper's Zotero Canvas at the card, or its Raw
-  at the line, through `obsidian://unizero?libraryID=…&itemKey=…&canvas=…&node=…` or
-  `…&raw=…&line=…`, which carry only Zotero identity; the plugin finds the file through
-  `/artifacts`. Because Zotero aborts
-  startup tab restoration on an unregistered tab type, each window's
-  `Zotero_Tabs.getState` is wrapped to omit the tab from saved sessions, and all wrappers,
-  hooks, toolbar buttons, menu entries and tabs are cleaned up on window unload and
-  shutdown; the index is cleared on shutdown.
+- **Uniconnection tab** (`src/ui/unizeroHome.ts`, tab type `unizeroHome`—no hyphens because
+  Zotero splits tab types on `-`): hosts the project canvas (`src/ui/projectCanvas.ts`) and
+  its paper drawer. Refreshes the memory-only paper-link index incrementally from
+  `listLinkSources` (`packages/links`) plus pushed Vault snapshots (`vaultMentionStore.ts`).
+  Opens Raw/Canvas/Vault notes in Obsidian via `obsidian://unizero` using Zotero or Vault
+  identity only. Wraps each window's `Zotero_Tabs.getState` to omit the tab from saved
+  sessions (preventing Zotero startup-restore failure on unregistered tab types) and cleans
+  up all hooks, wrappers, and indexes on unload/shutdown.
+- **UniZero item-pane section** (`src/ui/paperSection.ts`, `Zotero.ItemPaneManager`):
+  shows Raw/Canvas actions and links from the same paper-link index and Vault snapshots.
+  Read-only on render; only explicit **Convert** and **+ Canvas** clicks write to Zotero.
+  Replaces the retired provider References/Citations section
+  ([UNICONNECTION.md §4.1](UNICONNECTION.md#41-zotero-uniconnection-标签页)).
+- **Reader highlight linking** (`src/ui/readerLinkMenu.ts`): registers one **Link to…**
+  entry on `createAnnotationContextMenu` (unregistered on shutdown). Performs no lookup on
+  right-click; on selection, matches in-text citations against a lazy per-paper memory
+  table (`src/zotero/citationCandidates.ts`) and queues chosen highlights into
+  `canvas-staging.json` (creating an empty Canvas if needed) for Obsidian to write
+  ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)).
 
-The **UniZero item-pane section** (`src/ui/paperSection.ts`, `Zotero.ItemPaneManager`
-section registered once and unregistered on shutdown, its stylesheet per main window)
-shows the selected paper's Raw / Canvas buttons and its forward and backward links from the
-same paper-link index and Vault snapshots; rendering refreshes the index (reusing a pass
-under 30 s old; returning focus to a main window, ↻, and a finished Convert always
-recheck the files) and never reaches a provider or the runtime. Its only writes are on click:
-**Convert** (`convertItems` with the default template) and **+ Canvas**
-(`ensureCanvasAttachment`). It replaces the retired provider References / Citations
-section; the UniConnection full window stays retired
-([UNICONNECTION.md §4.1](UNICONNECTION.md#41-zotero-uniconnection-标签页)).
-
-The reader's annotation context menu gains **Link** entries
-(`src/ui/readerLinkMenu.ts`, `Zotero.Reader.registerEventListener("createAnnotationContextMenu")`
-plus `"renderToolbar"` to read ahead, both registered once under the add-on's ID and
-removed on shutdown). It offers the paper itself, the library papers the highlight's
-author–year citations name (`src/modules/inTextCitations.ts`,
-`src/zotero/citationCandidates.ts`), and a picker; it reads only the paper's cached
-References and the library. Choosing a paper queues the
-highlights in `canvas-staging.json` (creating the paper's empty Canvas through
-`ensureCanvasAttachment` when it has none) for the plugin to write
-([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)).
-
-UI behavior and constraints: [UNICONNECTION.md §4](UNICONNECTION.md#4-界面与宿主边界). Unfinished
-work lives in [ROADMAP.md](ROADMAP.md).
+UI behavior and design constraints: [UNICONNECTION.md §4](UNICONNECTION.md#4-界面与宿主边界).
+Unfinished work: [ROADMAP.md](ROADMAP.md).

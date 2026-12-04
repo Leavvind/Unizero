@@ -14,8 +14,7 @@ Two kinds of document live here, and they are read differently.
 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | Current state | You need to know where code belongs |
 | [LEGACY_SUPPORT.md](LEGACY_SUPPORT.md) | Current state | You are about to remove or bypass a compatibility reader |
 | [ROADMAP.md](ROADMAP.md) | Plan | You are looking for unfinished work |
-| [UNICONNECTION.md](UNICONNECTION.md) | Design constraints (Chinese) | A task touches paper-to-paper relations from Raw / Canvas links (`packages/links`, Obsidian Paper pane, Zotero Uniconnection tab), the derived reverse-reference index, provider Bibliography / Relation lists, citation excerpts, or online `@` search and import |
-| [UNIZERO_LINKS_DESIGN.md](UNIZERO_LINKS_DESIGN.md) | Design constraints (Chinese) | Changing UniZero links, Vault UIDs, document-link indexing, or Backlinks; it also holds the open host-check ledger |
+| [UNICONNECTION.md](UNICONNECTION.md) | Design (Chinese) | A task touches UniZero links, Vault UIDs, document-link indexing, Obsidian panes, paper relations from Raw / Canvas links (`packages/links`, Zotero Uniconnection tab), the derived reverse-reference index, citation excerpts, online `@` search/import, or reader highlight staging |
 
 Component behaviour and commands are documented next to the code:
 

@@ -4,8 +4,9 @@
  * Both lists hold two groups. **Papers**: a link written in a paper's Raw or Canvas —
  * a Zotero document whose `purpose` says so — that points at another paper. **Notes**:
  * every other indexed link — in References, the paper's Raw / Canvas links to Vault
- * notes; in Citations, links into the paper from Vault notes, other Markdown
- * attachments and the paper's own notes. Render-only `nocite` links never reach the
+ * notes; in Citations, links into the paper from Vault notes and other Markdown
+ * attachments. A paper's own Raw and Canvas linking to the paper itself are its **Key**
+ * passages, a list of their own. Render-only `nocite` links never reach the
  * index. Several links in one evidence unit to the same paper or note are one mention,
  * as in Zotero (docs/UNICONNECTION.md §2). Nothing here is stored: it is recomputed from the shared link index, which
  * owns no bibliographic state.
@@ -108,14 +109,35 @@ export function noteReferences(index: LinkIndex, paper: PaperRef): RelatedNote[]
   return sortGroups([...groups.values()]);
 }
 
+/** A link written in `paper`'s own Raw or Canvas pointing at `paper` itself. */
+function isKeyLink(occurrence: LinkOccurrence, paper: PaperRef): boolean {
+  const source = occurrence.source, target = occurrence.target;
+  return isPaperNote(source) && source.libraryID === paper.libraryID && source.itemKey === paper.itemKey
+    && target.kind === "paper" && target.libraryID === paper.libraryID && target.itemKey === paper.itemKey;
+}
+
 /**
- * Documents that link into `paper` without a paper-to-paper relation: Vault notes,
- * other Markdown attachments, and the paper's own Raw / Canvas linking to itself.
+ * `paper`'s Key passages (docs/UNICONNECTION.md §1): what its own Raw and Canvas link
+ * to the paper itself, one per evidence unit, Canvas before Raw, then in reading order.
+ */
+export function keyPassages(index: LinkIndex, paper: PaperRef): LinkOccurrence[] {
+  const mentions: LinkOccurrence[] = [], seen = new Set<string>(), key = keyOf(paper);
+  for (const record of index.recordsOfPaper(paper)) {
+    for (const occurrence of record.links) {
+      if (isKeyLink(occurrence, paper)) { mention(seen, key, mentions, occurrence); }
+    }
+  }
+  return sortGroups([{ paper, mentions }])[0].mentions;
+}
+
+/**
+ * Documents that link into `paper` without a paper-to-paper relation: Vault notes and
+ * other Markdown attachments. The paper's own Raw / Canvas linking to itself is Key.
  */
 export function noteCitations(index: LinkIndex, paper: PaperRef): RelatedNote[] {
   const groups = new Map<string, RelatedNote>(), seen = new Set<string>();
   for (const occurrence of index.query({ kind: "paper", ...paper, action: "detail" })) {
-    if (isPaperToPaper(occurrence)) { continue; }
+    if (isPaperToPaper(occurrence) || isKeyLink(occurrence, paper)) { continue; }
     const source = occurrence.source, key = sourceIdentity(source);
     let group = groups.get(key);
     if (!group) { group = { key, title: sourceTitle(source), mentions: [] }; groups.set(key, group); }

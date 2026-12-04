@@ -1,14 +1,20 @@
 /**
- * `Link` entries in the reader's annotation context menu (docs/UNICONNECTION.md §8),
- * offering the paper itself (its Key Card) and the papers the highlight's
- * own author–year citations name, so the selected highlights of paper X are staged
- * for those Cards of X's Canvas, which the Obsidian plugin writes. Citations naming
- * a Reference outside the library open its page; `Link to another paper…` opens a picker.
+ * `Link to…` in the reader's annotation context menu (docs/UNICONNECTION.md §8). Choosing
+ * it opens UniZero's own menu at the same place, offering the papers the highlights'
+ * own author–year citations name (never the paper itself), so the selected
+ * highlights of paper X are staged for those Cards of X's Canvas, which the Obsidian
+ * plugin writes. Citations naming a Reference outside the library open its page;
+ * `Another paper…` opens a picker.
  *
- * The listeners are process-wide: registered once, under the add-on's plugin ID so
- * Zotero also drops them if the add-on goes away uncleanly, and removed on shutdown.
- * Everything read is local — the paper's cached References and the library — never
- * a provider.
+ * The reader's own menu only gets that one entry: nothing is looked up when a highlight
+ * is right-clicked, only once `Link to…` is chosen. (Zotero's reader menu also takes
+ * nested `groups`, but Zotero never uses them and plugin submenus did not open.)
+ *
+ * The listener is process-wide: registered once, under the add-on's plugin ID so
+ * Zotero also drops it if the add-on goes away uncleanly, and removed on shutdown with
+ * any menu of ours still open. Everything read is local — the paper's cached References
+ * and a last-name search of the library (src/zotero/citationCandidates.ts) — never a
+ * provider.
  */
 
 import { config } from "../../package.json";
@@ -24,10 +30,10 @@ import {
   clearCitationCandidates,
   prepareCitationCandidates,
   resolveCitations,
-  stale,
+  watchCitationCandidates,
 } from "../zotero/citationCandidates";
 import { libraryHit, searchLibrary } from "../zotero/librarySearch";
-import { linkMenu } from "./linkMenuModel";
+import { linkMenu, linkMenuTitle, type LinkMenuEntry } from "./linkMenuModel";
 import {
   moveSelection,
   paperCredit,
@@ -40,63 +46,73 @@ import {
 import { showError, showSuccess } from "./progress";
 
 type MenuEvent = _ZoteroTypes.Reader.EventParams<"createAnnotationContextMenu">;
-type ToolbarEvent = _ZoteroTypes.Reader.EventParams<"renderToolbar">;
+type ReaderInstance = MenuEvent["reader"];
 
-/**
- * One entry of the annotation context menu. The reader draws that menu itself, in
- * HTML, and has no submenus, so the `Link` entries sit in one group of it.
- */
-interface ReaderMenuItem {
-  label: string;
-  disabled?: boolean;
-  persistent?: boolean;
-  onCommand?: () => void;
+/** The reader internals our menu is placed with, as Zotero places its own context menus. */
+interface ReaderHost {
+  _window?: ChromeWindow;
+  _iframe?: Element;
+  _popupset?: Element;
 }
+
+type ChromeWindow = Window & {
+  windowUtils?: { toScreenRectInCSSUnits(x: number, y: number, width: number, height: number): DOMRect };
+};
+
+interface MenuPopup extends Element {
+  openPopupAtScreen(x: number, y: number, isContextMenu: boolean): void;
+  openPopup(anchor: Element | null, position: string, x: number, y: number, isContextMenu: boolean): void;
+  hidePopup(): void;
+}
+
+const xul = (doc: Document, tag: string) => (doc as Document & { createXULElement(tag: string): Element }).createXULElement(tag);
 
 const SEARCH_LIMIT = 20;
 const SEARCH_DELAY = 200;
 
 let menuListener: ((event: MenuEvent) => void) | undefined;
-let toolbarListener: ((event: ToolbarEvent) => void) | undefined;
+const openMenus = new Set<MenuPopup>();
 
 export function registerReaderLinkMenu(): void {
   if (menuListener) { return; }
   const reader = Zotero.Reader as unknown as Partial<_ZoteroTypes.Reader>;
   if (typeof reader.registerEventListener !== "function") { return; }
   menuListener = (event) => addMenuEntry(event);
-  // A reader's toolbar is drawn as it opens: read ahead what its `Link` menu needs.
-  toolbarListener = ({ reader: instance }) => { prepareFor(readerAttachment(instance)); };
+  watchCitationCandidates();
   reader.registerEventListener("createAnnotationContextMenu", menuListener, config.addonID);
-  reader.registerEventListener("renderToolbar", toolbarListener, config.addonID);
 }
 
 export function unregisterReaderLinkMenu(): void {
   const reader = Zotero.Reader as unknown as Partial<_ZoteroTypes.Reader>;
-  for (const [type, handler] of [["createAnnotationContextMenu", menuListener], ["renderToolbar", toolbarListener]] as const) {
-    if (!handler) { continue; }
+  if (menuListener) {
     try {
-      reader.unregisterEventListener?.(type, handler as never);
+      reader.unregisterEventListener?.("createAnnotationContextMenu", menuListener as never);
     } catch (error) {
-      ztoolkit.log(`[reader-link] could not remove the ${type} listener`, error);
+      ztoolkit.log("[reader-link] could not remove the annotation menu listener", error);
     }
   }
   menuListener = undefined;
-  toolbarListener = undefined;
+  for (const popup of [...openMenus]) {
+    try {
+      popup.hidePopup();
+    } catch {
+      // Its window may be gone already.
+    }
+    popup.remove();
+  }
+  openMenus.clear();
   clearCitationCandidates();
 }
 
-function readerAttachment(reader: MenuEvent["reader"]): Zotero.Item | undefined {
+function readerAttachment(reader: ReaderInstance): Zotero.Item | undefined {
   const known = (reader as { _item?: Zotero.Item })._item;
   if (known) { return known; }
   const item = Zotero.Items.get(reader.itemID as number) as Zotero.Item | false;
   return item || undefined;
 }
 
-function prepareFor(attachment: Zotero.Item | undefined): void {
-  const paper = paperOfAttachment(attachment);
-  if (!paper) { return; }
-  prepareCitationCandidates(paper).catch((error) => ztoolkit.log("[reader-link] reading citation candidates", error));
-}
+const annotationTexts = (annotations: readonly Zotero.Item[]) =>
+  annotations.map((annotation) => String(annotation.annotationText || ""));
 
 function addMenuEntry({ reader, params, append }: MenuEvent): void {
   try {
@@ -104,37 +120,93 @@ function addMenuEntry({ reader, params, append }: MenuEvent): void {
     const source = paperOfAttachment(attachment);
     if (!attachment || !source) { return; }
     const keys = [...(params.ids || [])];
-    const annotations = quotableAnnotations(attachment, keys);
-    if (!annotations.length) { return; }
-    const resolutions = resolveCitations(source, annotations.map((annotation) => String(annotation.annotationText || "")).join("\n"));
-    if (!resolutions || stale(source)) { prepareFor(attachment); }
-    const thisPaper = pickerPaper(source);
-    const host = (reader as { _window?: Window })._window || Zotero.getMainWindow();
-    // Act in a later task of the main window, after the menu has closed: opening the
-    // picker straight from the menu's command crashed Zotero 11 (a native null
+    const count = quotableAnnotations(attachment, keys).length;
+    if (!count) { return; }
+    const host = (reader as ReaderHost)._window || Zotero.getMainWindow();
+    const at = { x: Number(params.x) || 0, y: Number(params.y) || 0 };
+    // Act in a later task of the main window, after the reader's menu has closed:
+    // opening a window straight from its command crashed Zotero 11 (a native null
     // dereference) until the command was deferred.
-    const later = (run: () => void) => () => { host?.setTimeout(run, 0); };
-    const items = linkMenu(thisPaper, resolutions, annotations.length).map((entry): ReaderMenuItem => {
-      switch (entry.kind) {
-        case "key":
-        case "paper":
-          return { label: entry.label, onCommand: later(() => { void linkTo(attachment, source, keys, [entry.paper]); }) };
-        case "all":
-          return { label: entry.label, onCommand: later(() => { void linkTo(attachment, source, keys, entry.papers); }) };
-        case "open":
-          return { label: entry.label, onCommand: later(() => { Zotero.launchURL(entry.url); }) };
-        case "search":
-          return { label: entry.label, onCommand: later(() => { void searchAndLink(attachment, source, keys); }) };
-        case "note":
-          // The reader drops disabled entries unless they are persistent.
-          return { label: entry.label, disabled: true, persistent: true };
-      }
-    });
-    // One call is one group of the reader's menu, between separators.
-    (append as unknown as (...entries: ReaderMenuItem[]) => void)(...items);
+    append({
+      label: linkMenuTitle(count),
+      onCommand: () => { host?.setTimeout(() => { void openLinkMenu(reader, attachment, source, keys, at); }, 0); },
+    } as never);
   } catch (error) {
     // A failure here must not take the reader's own menu down with it.
     ztoolkit.log("[reader-link] annotation menu", error);
+  }
+}
+
+/** Find what the highlights cite, then offer it in our own menu where the reader's was. */
+async function openLinkMenu(
+  reader: ReaderInstance,
+  attachment: Zotero.Item,
+  source: Zotero.Item,
+  keys: string[],
+  at: { x: number; y: number },
+): Promise<void> {
+  try {
+    const annotations = quotableAnnotations(attachment, keys);
+    if (!annotations.length) { return; }
+    const texts = annotationTexts(annotations);
+    await prepareCitationCandidates(source, texts);
+    const entries = linkMenu(pickerPaper(source), resolveCitations(source, texts.join("\n")));
+    showMenu(reader as ReaderHost, at, entries, (entry) => {
+      switch (entry.kind) {
+        case "paper":
+          void linkTo(attachment, source, keys, [entry.paper]);
+          break;
+        case "all":
+          void linkTo(attachment, source, keys, entry.papers);
+          break;
+        case "open":
+          Zotero.launchURL(entry.url);
+          break;
+        case "search":
+          void searchAndLink(attachment, source, keys);
+          break;
+        case "note":
+          break;
+      }
+    });
+  } catch (error) {
+    reportFailure(error);
+  }
+}
+
+/** A XUL menu at `at` (relative to the reader's iframe), placed the way Zotero places the reader's own. */
+function showMenu(reader: ReaderHost, at: { x: number; y: number }, entries: LinkMenuEntry[], choose: (entry: LinkMenuEntry) => void): void {
+  const win: ChromeWindow | undefined = reader._window || Zotero.getMainWindow();
+  const doc = win?.document;
+  if (!win || !doc) { return; }
+  const popup = xul(doc, "menupopup") as MenuPopup;
+  (reader._popupset || doc.querySelector("popupset") || doc.documentElement)?.appendChild(popup);
+  openMenus.add(popup);
+  popup.addEventListener("popuphidden", (event: Event) => {
+    if (event.target !== popup) { return; }
+    openMenus.delete(popup);
+    popup.remove();
+  });
+  for (const entry of entries) {
+    if (entry.kind === "search" && popup.childElementCount) {
+      popup.appendChild(xul(doc, "menuseparator"));
+    }
+    const item = xul(doc, "menuitem");
+    item.setAttribute("label", entry.label);
+    if (entry.kind === "note") {
+      item.setAttribute("disabled", "true");
+    } else {
+      // Deferred like the reader's own entry: see addMenuEntry.
+      item.addEventListener("command", () => { win.setTimeout(() => choose(entry), 0); });
+    }
+    popup.appendChild(item);
+  }
+  const frame = reader._iframe?.getBoundingClientRect();
+  if (frame && win.windowUtils) {
+    const screen = win.windowUtils.toScreenRectInCSSUnits(frame.x + at.x, frame.y + at.y, 0, 0);
+    popup.openPopupAtScreen(screen.x, screen.y, true);
+  } else {
+    popup.openPopup(null, "", at.x, at.y, true);
   }
 }
 

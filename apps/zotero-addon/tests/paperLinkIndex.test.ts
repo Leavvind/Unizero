@@ -53,7 +53,22 @@ describe("paper-link index", () => {
   it("ignores Markdown attachments that are not a paper's Raw or Canvas", () => {
     const index = new PaperLinkIndex();
     index.put({ ...note("AKEY0001", "USER0001", "raw"), purpose: "user" as any }, "f", scanDocumentLinks(rawD));
+    index.put({ ...note("AKEY0001", "USER0002", "raw"), purpose: "user" as any }, "f", scanDocumentLinks("[me](unizero://paper/1/AKEY0001)"));
     expect(index.mentions()).toEqual([]);
+    expect(index.keyPassages({ libraryID: 1, itemKey: "AKEY0001" })).toEqual([]);
+  });
+
+  it("keeps a paper's links to itself apart, as its Key passages", () => {
+    const index = built();
+    index.put(note("AKEY0001", "CANA0001", "canvas"), "f4", scanCanvasLinks(JSON.stringify({ nodes: [
+      { id: "key", type: "text", text: `[Me](unizero://paper/1/AKEY0001)\n“A key finding” [p. 3](${pdf("KEY1")})` },
+    ], edges: [] })), 400);
+    const passages = index.keyPassages({ libraryID: 1, itemKey: "AKEY0001" });
+    expect(passages.map((mention) => [mention.source.purpose, mention.text])).toEqual([
+      ["canvas", "Me “A key finding”"], ["raw", "A self-link me and C."]]);
+    expect(passages[0]).toMatchObject({ nodeId: "key", pdf: [pdf("KEY1")], time: 400 });
+    expect(index.keyPassages({ libraryID: 1, itemKey: "DKEY0001" })).toEqual([]);
+    expect(index.mentions().some((mention) => mention.cited.itemKey === mention.citing.itemKey)).toBe(false);
   });
 
   it("re-reads a source only when its fingerprint changes, and forgets unlisted sources", () => {

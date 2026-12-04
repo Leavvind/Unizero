@@ -5,9 +5,6 @@ and [ARCHITECTURE.md](ARCHITECTURE.md). Landed items are removed, not annotated.
 
 ## Obsidian plugin
 
-- **Unified links — open host checks.** Implemented; a fix awaiting recheck and the
-  features never run in a host are listed in the
-  [design handoff](UNIZERO_LINKS_DESIGN.md#宿主验收记录).
 - **Import from Obsidian.** Let an explicit user action add or update papers in Zotero
   from exploration results. The bridge can add a paper by identifier (`POST /items`);
   updating existing items needs a separate write contract.

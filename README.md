@@ -10,14 +10,14 @@ Obsidian is the active note-taking front end.
 
 The **active product surface** for day-to-day reading and writing:
 
-- free-text `@` search against the Zotero library and Vault documents;
+- free-text `@` search against the Zotero library, Vault notes, and online providers (with explicit import by identifier);
 - standard Markdown UniZero links with durable Zotero item or Vault UID targets;
-- a library pane for browsing collections, and drag or insert citations into notes;
-- a paper pane with metadata, incoming document links, References, Citations, and relations;
-- jumps to converted Markdown (Raw), a per-paper Canvas, or the PDF, plus Raw/Canvas management.
+- a library pane for browsing collections and inserting citations;
+- a paper pane with metadata, Key passages, References, Citations, and provider Bibliography;
+- jumps to converted Markdown (Raw), per-paper Canvas, or PDF, plus Raw/Canvas management and highlight capture.
 
-Importing explored papers or bibliographic write-back from Obsidian is planned, not
-present — see [Roadmap](docs/ROADMAP.md).
+Editing existing Zotero bibliographic metadata from Obsidian is not supported — see
+[Roadmap](docs/ROADMAP.md).
 
 ### Zotero add-on (`apps/zotero-addon`)
 

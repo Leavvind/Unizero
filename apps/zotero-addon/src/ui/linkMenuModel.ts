@@ -1,7 +1,7 @@
 /**
- * The reader's `Link` entries (docs/UNICONNECTION.md §8), as data: the paper itself
- * (its Key Card), then the papers the highlight's own citations name. Pure, so what
- * the menu offers for a given text is testable without Zotero.
+ * The reader's `Link to…` entries (docs/UNICONNECTION.md §8), as data: the papers the
+ * highlight's own citations name, then the picker. Pure, so what the menu offers for a
+ * given text is testable without Zotero.
  */
 
 import type { InTextCitation } from "../modules/inTextCitations";
@@ -17,7 +17,6 @@ export interface CitationResolution {
 }
 
 export type LinkMenuEntry =
-  | { kind: "key"; label: string; paper: PickerPaper }
   | { kind: "paper"; label: string; paper: PickerPaper }
   | { kind: "all"; label: string; papers: PickerPaper[] }
   | { kind: "open"; label: string; url: string }
@@ -33,20 +32,22 @@ function shortTitle(title: string): string {
   return text.length > TITLE_LENGTH ? `${text.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : text;
 }
 
+/** The reader menu entry that opens the `Link to…` menu; `count` highlights are linked. */
+export function linkMenuTitle(count = 1): string {
+  return count > 1 ? `Link ${count} Highlights to…` : "Link to…";
+}
+
 /**
- * The entries, in menu order. `resolutions` is undefined while the paper's
- * References and the library are still being read. `count` is how many highlights
- * the menu acts on. Citations that name nothing linkable or openable are left out,
- * to keep the reader's menu short.
+ * The `Link to…` menu's entries, in order. `resolutions` is undefined when the
+ * paper's citation table could not be read. Citations that name nothing linkable or
+ * openable are left out, to keep the menu short.
  */
 export function linkMenu(
   thisPaper: PickerPaper,
   resolutions: readonly CitationResolution[] | undefined,
-  count = 1,
 ): LinkMenuEntry[] {
-  const verb = count > 1 ? `Link ${count} highlights` : "Link";
-  const entries: LinkMenuEntry[] = [{ kind: "key", label: `${verb} to this paper (Key)`, paper: thisPaper }];
-  const search: LinkMenuEntry = { kind: "search", label: `${verb} to another paper…` };
+  const entries: LinkMenuEntry[] = [];
+  const search: LinkMenuEntry = { kind: "search", label: "Another paper…" };
   if (!resolutions) {
     return [...entries, { kind: "note", label: "Finding the papers this highlight cites…" }, search];
   }
@@ -59,14 +60,14 @@ export function linkMenu(
       if (listed.some((known) => samePaper(known, paper))) { continue; }
       listed.push(paper);
       if (others.length === 1) { unambiguous.push(paper); }
-      entries.push({ kind: "paper", label: `${verb} to ${citation.label} — ${shortTitle(paper.title)}`, paper });
+      entries.push({ kind: "paper", label: `${citation.label} — ${shortTitle(paper.title)}`, paper });
     }
     if (!inLibrary.length && outside?.url) {
       opens.push({ kind: "open", label: `Open ${citation.label} ↗ (not in library)`, url: outside.url });
     }
   }
   if (!ambiguous && unambiguous.length > 1) {
-    entries.push({ kind: "all", label: `${verb} to all ${unambiguous.length} cited papers`, papers: unambiguous });
+    entries.push({ kind: "all", label: `All ${unambiguous.length} cited papers`, papers: unambiguous });
   }
   return [...entries, ...opens, search];
 }
