@@ -46,8 +46,10 @@
 ### 4.1 Zotero Uniconnection 标签页
 
 - tab 类型 `unizeroHome`、偏好键与 feature ID `literature.relations` 不改名（[Stable state](../AGENTS.md#stable-state)）；tab 类型不能含 `-`。会话恢复见 [ARCHITECTURE.md](ARCHITECTURE.md#host-surface-uniconnection)。
-- 论文页在同一标签内导航，不为每篇论文开新标签。
-- 渲染只读本地状态（链接索引、Vault 快照、缓存）；Bibliography 显式点击 **Fetch** 才请求数据源。
+- **标签页只有项目画布一个视图**（§4.3）。按活动排序的 Overview 两栏已删除：库一大就用不上，读论文的工作在画布上做。移到其他窗口的标签带着文库范围、当前画布和抽屉中的论文；旧版本写下的 `mode: "overview"` 一律按画布打开。
+- **论文页只在画布的抽屉里**，并在抽屉内导航（Back），不为每篇论文开新标签。条目菜单与条目面板的 “Open in Uniconnection” 打开画布并在抽屉中显示该论文：在画布上就选中它的节点，不在也照样显示（标题行可把它加入画布）。
+- **论文页不再有 Bibliography（providers）折叠区**：provider 的 References / Citations 与库内 Relation 列表留给 Obsidian Paper pane（§4.2）。标题行保留 **Fetch References**，因为画布虚线只来自缓存 References。
+- 渲染只读本地状态（链接索引、Vault 快照、缓存）；只有显式点击 **Fetch References** 才请求数据源。
 - 打开 Raw / Canvas 的 `obsidian://unizero` 只带 Zotero 标识，插件经桥接找文件。
 - 旧的条目面板 UniConnection sidebar 与 `UniConnection full` 窗口已退役，不恢复。
 
@@ -57,18 +59,20 @@
 
 ### 4.3 Zotero 项目画布
 
-Uniconnection 的 **Project canvas** 视图：左栏论文列表，右侧力导向图谱；点节点在侧边抽屉显示其论文页（References / Citations 默认折叠，指针移到另一节点时展开抽屉中关于它的段落）。
+Uniconnection 唯一的视图，用户手动摆放论文的想法板：慢慢加入可能相关的论文、读它们、找灵感。左栏论文列表（Related | All 两个页签），中间画布，右侧抽屉显示论文页（References / Citations 默认折叠，指针移到另一节点时展开抽屉中关于它的段落）。
 
 - **画布是用户作品，不是派生态**：每个画布一个 `<dataDir>/unizero/project-canvases/<id>.json`，节点存可移植文库范围 + `itemKey`（不存本机 `libraryID`）；读不懂的文件原样保留，删除须确认。
-- **左栏排序**：作者（默认）、标题、年份、添加时间、修改时间、链接最多（Raw / Canvas 对端数）；缺该字段的论文排在最后。选中论文引用、尚未上画布的论文始终置顶。
-- **拖入论文只带入一跳 Raw / Canvas 链接对端**；书目引用不自动带入，以免节点暴增。
-- **之后新建的链接以幽灵节点提示，不自动写入**：画布论文的 Raw / Canvas 链接对端若不在画布上，在锚点旁画虚线圈 + 淡色标题（点线连向每个锚点，最多 60 个），点击即按拖入方式加入；幽灵节点不存入画布文件。本次打开画布后手动移除的论文不再作为幽灵出现，切换或重开画布后恢复。
-- **实线 = Raw / Canvas 链接，虚线 = 只在缓存 References 中的库内引用**（§5.2 `libraryReferences`）。
-- **渲染只读本地**；只有 **Fetch References** 请求数据源。
+- **位置只由用户决定**：没有力导向或任何自动布局，拖入的论文落在放下的位置，`+` 放在选中节点旁（没有选中时放在视图中央）的空位。自动布局在论文和连线变多后会把图挤满，也打乱用户的摆放。
+- **不自动加入任何节点**：拖入或 `+` 只加这一篇，不带入 Raw / Canvas 对端，也没有幽灵节点；相关论文由用户从 Related 页签挑选。
+- **连线只为聚焦的节点画**：没有选中或悬停时画布上一条线都没有；悬停是临时预览，点击锁定选中。只画它与画布上其他节点的关系，箭头一律从引用方指向被引方：**实线 = Raw / Canvas 中的 `@` 链接，虚线 = 缓存 References 中的库内引用**（§5.2：引用读 `libraryReferences`，被引读 `relationsOf`，后者也算引用摘句子笔记）。同一对论文已有链接时不再画虚线。
+- **节点颜色是各画布自己的标记**（已读、重要……含义由用户定）：调色板编号存进该画布 JSON 节点的可选 `color` 字段，旧文件照常解析，不写 Zotero 条目。没有颜色的节点画成灰色空心，表示未读。在抽屉标题行（PDF / Raw / Canvas 旁）和节点右键菜单中设置；左栏已上画布的行以同色圆点显示。颜色只用于这个标记，不用来区分关系。
+- **左栏 Related | All**：选中节点自动切到 Related，取消选中回到 All；搜索只在当前页签内生效（各页签各自保留）。Related 只列**还不在画布上**的相关论文，以免淹没在几百篇里：`@`（`@→` / `@←`，实线左边框）、References（`→`）、Cited by（`←`）三组（后两组虚线左边框），可折叠、带计数，每篇只列在第一个适用的组，末行写出已在画布上的相关论文数。All 列出标签页文库 / 分类范围内的论文，相关的行带同样的小标记。排序：作者（默认）、标题、年份、添加时间、修改时间、链接最多（Raw / Canvas 对端数），缺该字段的排在最后。点一行在抽屉里打开它，点 `+` 把它加到选中节点旁。
+- **抽屉宽度是用户偏好**：拖抽屉左缘调宽（双击恢复默认），存在偏好 `uniconnection.drawerWidth`，有上下限并给画布留出最小宽度。
+- **渲染只读本地**；只有 **Fetch References**（画布右上角、Related 页签、论文页标题行）请求数据源。
 
 ## 5. 书目反向索引与文献耦合
 
-`UniConnection` 服务 Bibliography 的 Relation、桥接 `GET /relations` 与 MCP。
+`UniConnection` 服务 Bibliography 的 Relation、桥接 `GET /relations` 与 MCP，以及项目画布的虚线与 Related 列表（§4.3）。
 
 ### 5.1 关键约束
 
