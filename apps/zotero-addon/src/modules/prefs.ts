@@ -25,6 +25,7 @@ import {
   setRuntimePref,
   type RuntimeSettings,
 } from "../runtime-client/settings";
+import { clampDrawerWidth } from "../projects/projectCanvasModel";
 import {
   defaultTemplateId,
   getConversionPref,
@@ -32,6 +33,17 @@ import {
   TEMPLATE_ID,
   type ConversionSettings,
 } from "../features/conversion/settings";
+
+/** Width (px) of the paper drawer beside Uniconnection's project canvas; set by dragging its edge. */
+const DRAWER_WIDTH_PREF = `${config.addonRef}.uniconnection.drawerWidth`;
+
+export function canvasDrawerWidth(): number {
+  return clampDrawerWidth(Zotero.Prefs.get(DRAWER_WIDTH_PREF));
+}
+
+export function setCanvasDrawerWidth(width: number): void {
+  Zotero.Prefs.set(DRAWER_WIDTH_PREF, clampDrawerWidth(width));
+}
 
 export async function registerPrefs(): Promise<void> {
   const prefOptions = {

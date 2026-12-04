@@ -106,7 +106,7 @@ until executable code or a real schema needs it.
 | Change a menu or panel integration | `apps/zotero-addon/src/ui/` |
 | Read-only Markdown/Canvas source discovery | `apps/zotero-addon/src/zotero/linkSources.ts` |
 | Read or mutate Zotero items/attachments | `apps/zotero-addon/src/zotero/` |
-| Change Uniconnection (tab, toolbar button, columns, paper page, Bibliography, activity SQL) | `apps/zotero-addon/src/ui/unizeroHome.ts`, `unizeroHomeModel.ts`, `src/zotero/uniConnectionActivity.ts` |
+| Change Uniconnection (tab, toolbar button, paper page in the canvas drawer) | `apps/zotero-addon/src/ui/unizeroHome.ts`, `unizeroHomeModel.ts` |
 | Change the UniZero item-pane section (Raw / Canvas buttons, forward / backward links) | `apps/zotero-addon/src/ui/paperSection.ts`, `paperSectionModel.ts` |
 | Change how Raw / Canvas links become paper relations | `apps/zotero-addon/src/modules/paperLinkIndex.ts`, `src/zotero/paperLinkSources.ts`, `src/zotero/pdfAnchors.ts` |
 | Change online `@` discovery or import by identifier | `apps/obsidian-plugin/src/suggest.ts`, `src/onlineImport.ts`, `src/importModal.ts`; `apps/zotero-addon/src/modules/paperDiscovery.ts`, `src/zotero/paperImport.ts`, `src/server/bridge.ts` (`GET /discover`, `POST /items`) |

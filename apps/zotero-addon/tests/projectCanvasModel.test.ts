@@ -1,32 +1,35 @@
 import { describe, expect, it } from "vitest";
 import {
   canvasEdges,
+  clampDrawerWidth,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_MAX_WIDTH,
+  DRAWER_MIN_WIDTH,
   fitCamera,
-  ForceLayout,
-  ghostPapers,
-  ghostPlaces,
-  layoutPairs,
-  LINK_DISTANCE,
-  linkedPapers,
-  listHighlights,
-  nodeRadius,
+  freePlace,
+  markLabel,
   parseCanvasDocument,
+  relatedGroup,
+  relatedList,
+  relatedMarks,
   ringPlaces,
   sortCanvasList,
+  STAGE_MIN_WIDTH,
   type CanvasListEntry,
   type CanvasRelations,
-  type LayoutBody,
 } from "../src/projects/projectCanvasModel";
 
 // A's Raw / Canvas links B and C; both A and C cite D in their bibliographies; A's
 // bibliography also cites B (covered by the link) and F (not on the canvas). E links
-// G, which is not on the canvas either.
+// G, which is not on the canvas either; G links A. E's and H's References cite A, which
+// only A's citers (read for a selection) show; C's citing A is folded under A's link to C.
 const relations = (selected?: string): CanvasRelations => ({
   nodes: new Set(["A", "B", "C", "D", "E"]),
   links: [
     { citing: "A", cited: "B" },
     { citing: "A", cited: "C" },
     { citing: "E", cited: "G" },
+    { citing: "G", cited: "A" },
     { citing: "B", cited: "B" },
   ],
   bibliography: new Map([
@@ -34,68 +37,71 @@ const relations = (selected?: string): CanvasRelations => ({
     ["C", new Set(["D"])],
     ["E", new Set(["H"])],
   ]),
+  citedBy: new Map([["A", new Set(["H", "C", "E"])]]),
   selected,
 });
 
 const shape = (edges: ReturnType<typeof canvasEdges>) =>
-  edges.map((edge) => `${edge.from}${edge.mutual ? "<->" : "->"}${edge.to}:${edge.kind}${edge.focus ? "*" : ""}`).sort();
+  edges.map((edge) => `${edge.from}${edge.mutual ? "<->" : "->"}${edge.to}:${edge.kind}`).sort();
 
 describe("canvasEdges", () => {
-  it("draws every Raw / Canvas link between canvas papers when nothing is selected", () => {
-    expect(shape(canvasEdges(relations()))).toEqual(["A->B:link", "A->C:link"]);
+  it("draws nothing while no paper is focused", () => {
+    expect(canvasEdges(relations())).toEqual([]);
   });
 
-  it("draws the selected paper's links solid and its other citations dashed", () => {
-    expect(shape(canvasEdges(relations("A")))).toEqual(["A->B:link*", "A->C:link*", "A->D:bibliography*"]);
+  it("draws only the focused paper's relations to other canvas papers, citing → cited", () => {
+    // E → A from A's citers; C → A is folded under the link A → C; F, G and H are off the canvas.
+    expect(shape(canvasEdges(relations("A")))).toEqual(["A->B:link", "A->C:link", "A->D:bibliography", "E->A:bibliography"]);
+    expect(shape(canvasEdges(relations("D")))).toEqual(["A->D:bibliography", "C->D:bibliography"]);
   });
 
-  it("keeps the other links, unemphasised, while a paper is focused", () => {
-    expect(shape(canvasEdges(relations("C")))).toEqual(["A->B:link", "A->C:link*", "C->D:bibliography*"]);
-  });
-
-  it("includes bibliography citations pointing at the selected paper", () => {
-    expect(shape(canvasEdges(relations("D")))).toEqual(["A->B:link", "A->C:link", "A->D:bibliography*", "C->D:bibliography*"]);
+  it("lets a Raw / Canvas link outrank the same pair in References", () => {
+    expect(shape(canvasEdges(relations("B")))).toEqual(["A->B:link"]);
   });
 
   it("folds both directions into one mutual edge", () => {
     const both = { ...relations("A"), links: [{ citing: "A", cited: "B" }, { citing: "B", cited: "A" }] };
-    expect(shape(canvasEdges(both))).toEqual(["A->D:bibliography*", "A<->B:link*"]);
+    expect(shape(canvasEdges(both))).toContain("A<->B:link");
   });
 
-  it("treats a selection off the canvas as no selection", () => {
-    expect(shape(canvasEdges(relations("G")))).toEqual(["A->B:link", "A->C:link"]);
-  });
-});
-
-describe("listHighlights", () => {
-  it("marks what the selected paper cites that is not on the canvas yet", () => {
-    expect([...listHighlights(relations("A"))]).toEqual([["F", "bibliography"]]);
-    expect([...listHighlights(relations("E"))]).toEqual([["G", "link"], ["H", "bibliography"]]);
-  });
-
-  it("is empty with nothing selected", () => {
-    expect(listHighlights(relations()).size).toBe(0);
+  it("treats a focus off the canvas as none", () => {
+    expect(canvasEdges(relations("G"))).toEqual([]);
   });
 });
 
-describe("layoutPairs", () => {
-  it("springs every relation between canvas papers once, links stronger than citations", () => {
-    expect(layoutPairs(relations()).map((pair) => `${pair.from}-${pair.to}:${pair.strength}`)).toEqual([
-      "A-B:1", "A-C:1", "A-D:0.35", "C-D:0.35",
-    ]);
+describe("related papers", () => {
+  it("marks every relation of the focus, either way, never the focus itself", () => {
+    const marks = relatedMarks("A", relations());
+    expect(Object.fromEntries(marks)).toEqual({
+      B: ["link-out", "cites"],
+      C: ["link-out", "cited-by"],
+      D: ["cites"],
+      E: ["cited-by"],
+      F: ["cites"],
+      G: ["link-in"],
+      H: ["cited-by"],
+    });
+    expect(marks.has("A")).toBe(false);
   });
 
-  it("grows a node with its relations, within bounds", () => {
-    expect(nodeRadius(0)).toBeLessThan(nodeRadius(4));
-    expect(nodeRadius(10_000)).toBe(14);
+  it("finds citers in other canvas papers' References too", () => {
+    expect(Object.fromEntries(relatedMarks("D", relations()))).toEqual({ A: ["cited-by"], C: ["cited-by"] });
   });
-});
 
-describe("linkedPapers", () => {
-  it("lists link partners in both directions, without the paper itself", () => {
-    const links = relations().links;
-    expect(linkedPapers("A", links)).toEqual(["B", "C"]);
-    expect(linkedPapers("B", links)).toEqual(["A"]);
+  it("lists each paper off the canvas once, in its first group, and counts those on it", () => {
+    const list = relatedList(relatedMarks("A", relations()), relations().nodes);
+    expect(list.groups).toEqual({ link: ["G"], references: ["F"], citedBy: ["H"] });
+    expect(list.present).toBe(4);
+  });
+
+  it("puts a link first, then References, then Cited by", () => {
+    expect(relatedGroup(["link-in", "cites"])).toBe("link");
+    expect(relatedGroup(["cites", "cited-by"])).toBe("references");
+    expect(relatedGroup(["cited-by"])).toBe("citedBy");
+  });
+
+  it("labels marks as the list shows them", () => {
+    expect(["link-out", "link-in", "cites", "cited-by"].map((mark) => markLabel(mark as never))).toEqual(["@→", "@←", "→", "←"]);
   });
 });
 
@@ -157,6 +163,20 @@ describe("parseCanvasDocument", () => {
     ]);
   });
 
+  it("keeps a palette colour and reads anything else as none", () => {
+    const parsed = parseCanvasDocument({
+      ...valid,
+      nodes: [
+        { library: "library", itemKey: "A", x: 0, y: 0, color: 3 },
+        { library: "library", itemKey: "B", x: 0, y: 0, color: 9 },
+        { library: "library", itemKey: "C", x: 0, y: 0, color: "2" },
+        { library: "library", itemKey: "D", x: 0, y: 0, color: 0 },
+      ],
+    })!;
+    expect(parsed.nodes.map((node) => node.color)).toEqual([3, undefined, undefined, undefined]);
+    expect(Object.keys(parsed.nodes[1])).not.toContain("color");
+  });
+
   it("refuses another schema or an unsafe ID", () => {
     expect(parseCanvasDocument({ ...valid, schema: 2 })).toBeUndefined();
     expect(parseCanvasDocument({ ...valid, id: "../../x" })).toBeUndefined();
@@ -164,44 +184,12 @@ describe("parseCanvasDocument", () => {
   });
 });
 
-describe("ghostPapers", () => {
-  it("offers link partners off the canvas in both directions, with every canvas anchor", () => {
-    const nodes = new Set(["A", "B"]);
-    const links = [
-      { citing: "A", cited: "K" },
-      { citing: "B", cited: "K" },
-      { citing: "J", cited: "A" },
-      { citing: "A", cited: "B" },
-      { citing: "X", cited: "Y" },
-      { citing: "A", cited: "A" },
-    ];
-    expect(ghostPapers(nodes, links, new Set(), 10)).toEqual([
-      { key: "J", anchors: ["A"] },
-      { key: "K", anchors: ["A", "B"] },
-    ]);
-  });
-
-  it("leaves out hidden and refused papers and stops at the limit", () => {
-    const nodes = new Set(["A"]);
-    const links = ["K", "L", "M", "N"].map((cited) => ({ citing: "A", cited }));
-    expect(ghostPapers(nodes, links, new Set(["K"]), 10, (key) => key !== "M").map((each) => each.key)).toEqual(["L", "N"]);
-    expect(ghostPapers(nodes, links, new Set(), 2).map((each) => each.key)).toEqual(["K", "L"]);
-    expect(ghostPapers(new Set(), links, new Set(), 10)).toEqual([]);
-  });
-});
-
-describe("geometry", () => {
-  it("fans ghosts out beside their anchor, facing away from the middle", () => {
-    const anchor = { x: 100, y: 0 };
-    const places = ghostPlaces(anchor, { x: 0, y: 0 }, 3, 50);
-    expect(places).toHaveLength(3);
-    for (const place of places) {
-      expect(place.x).toBeGreaterThan(anchor.x);
-      expect(Math.hypot(place.x - anchor.x, place.y - anchor.y)).toBeCloseTo(50);
-    }
-    expect(places[1].y).toBeCloseTo(0);
-    const crowded = ghostPlaces(anchor, anchor, 7, 50);
-    expect(Math.hypot(crowded[6].x - anchor.x, crowded[6].y - anchor.y)).toBeGreaterThan(50);
+describe("placing papers", () => {
+  it("takes the centre when it is free, else the nearest free spot", () => {
+    expect(freePlace({ x: 10.4, y: -3.6 }, [{ x: 500, y: 500 }], 60)).toEqual({ x: 10, y: -4 });
+    const beside = freePlace({ x: 0, y: 0 }, [{ x: 0, y: 0 }], 60);
+    expect(Math.hypot(beside.x, beside.y)).toBeGreaterThanOrEqual(60);
+    expect(Math.hypot(beside.x, beside.y)).toBeLessThan(120);
   });
 
   it("places papers around a centre, apart from each other and from existing nodes", () => {
@@ -226,47 +214,21 @@ describe("geometry", () => {
   });
 });
 
-describe("ForceLayout", () => {
-  const body = (x: number, y: number): LayoutBody => ({ x, y, vx: 0, vy: 0 });
-  const settle = (layout: ForceLayout) => {
-    let ticks = 0;
-    while (layout.tick()) { ticks += 1; }
-    return ticks;
-  };
-
-  it("does nothing until reheated, then cools to a stop", () => {
-    const layout = new ForceLayout([body(0, 0), body(10, 0)]);
-    expect(layout.tick()).toBe(false);
-    layout.reheat(1);
-    const ticks = settle(layout);
-    expect(ticks).toBeGreaterThan(10);
-    expect(ticks).toBeLessThan(1000);
-    expect(layout.running).toBe(false);
+describe("clampDrawerWidth", () => {
+  it("keeps the drawer within its bounds", () => {
+    expect(clampDrawerWidth(500)).toBe(500);
+    expect(clampDrawerWidth(10)).toBe(DRAWER_MIN_WIDTH);
+    expect(clampDrawerWidth(5000)).toBe(DRAWER_MAX_WIDTH);
   });
 
-  it("pulls linked papers toward the rest length and pushes unlinked ones apart", () => {
-    const bodies = [body(-400, 0), body(400, 0), body(0, 3), body(0, -3)];
-    const layout = new ForceLayout(bodies, [{ source: 0, target: 1, strength: 1 }]);
-    layout.reheat(1);
-    settle(layout);
-    expect(Math.hypot(bodies[0].x - bodies[1].x, bodies[0].y - bodies[1].y)).toBeLessThan(800);
-    expect(Math.hypot(bodies[2].x - bodies[3].x, bodies[2].y - bodies[3].y)).toBeGreaterThan(LINK_DISTANCE / 2);
-    for (const each of bodies) {
-      expect(Number.isFinite(each.x) && Number.isFinite(each.y)).toBe(true);
-    }
+  it("leaves the canvas its share of the room, but never goes below the minimum", () => {
+    expect(clampDrawerWidth(800, 900)).toBe(900 - STAGE_MIN_WIDTH);
+    expect(clampDrawerWidth(800, 300)).toBe(DRAWER_MIN_WIDTH);
   });
 
-  it("parts bodies placed on the same spot and leaves a pinned body where it is", () => {
-    const bodies = [body(0, 0), body(0, 0), { ...body(50, 50), pinned: true }];
-    const layout = new ForceLayout(bodies, [{ source: 0, target: 2, strength: 1 }]);
-    layout.reheat(1);
-    settle(layout);
-    expect(Math.hypot(bodies[0].x - bodies[1].x, bodies[0].y - bodies[1].y)).toBeGreaterThan(10);
-    expect(bodies[2]).toMatchObject({ x: 50, y: 50 });
-  });
-
-  it("ignores springs to bodies it does not have", () => {
-    const layout = new ForceLayout([body(0, 0)], [{ source: 0, target: 5, strength: 1 }, { source: 0, target: 0, strength: 1 }]);
-    expect(layout.springs).toEqual([]);
+  it("reads a missing or broken preference as the default", () => {
+    expect(clampDrawerWidth(undefined)).toBe(DRAWER_DEFAULT_WIDTH);
+    expect(clampDrawerWidth("wide")).toBe(DRAWER_DEFAULT_WIDTH);
+    expect(clampDrawerWidth(Number.NaN)).toBe(DRAWER_DEFAULT_WIDTH);
   });
 });

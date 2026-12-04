@@ -1,37 +1,27 @@
 /**
- * Uniconnection: the library-wide view of paper-to-paper relations, as a tab of the
- * main window opened from a button on the items toolbar
- * (docs/UNICONNECTION.md §4.1). Relations are the `unizero://paper/…` links
- * written in papers' Raw and Canvas (src/zotero/paperLinkSources.ts); the tab reads
- * those files when it opens or reloads.
+ * Uniconnection: paper-to-paper relations, as a tab of the main window opened from a
+ * button on the items toolbar (docs/UNICONNECTION.md §4.1). Relations are the
+ * `unizero://paper/…` links written in papers' Raw and Canvas
+ * (src/zotero/paperLinkSources.ts); the tab reads those files when it opens or reloads.
  *
- * Overview, left, References: the papers being worked on, latest activity first (a
- * mention written in the paper's Raw or Canvas, an annotation made), each with the
- * papers it mentions. Right, Citations: each mentioned paper, with who mentions it.
- * A partner opens to its mentions: the paragraph's text, a PDF button for each
- * `zotero://open-pdf` link in that paragraph, and the Raw or Canvas holding it, which
- * opens in Obsidian at the line or card holding the mention (`obsidian://unizero`).
- * Selecting a paper highlights its partners in the other column; double-clicking it
- * opens its own page in this tab.
+ * The tab is one surface, the project canvas (src/ui/projectCanvas.ts): its list is
+ * the header's library / collection scope, and papers the user places on it show the
+ * same Raw / Canvas links, plus citations from cached References, when selected.
  *
- * Citations also lists the Obsidian Vault notes that mention a paper, from the
- * snapshot the plugin sends (src/zotero/vaultMentionStore.ts). A note shows only its
- * name, not its passages; clicking it opens the note in Obsidian through
- * `obsidian://unizero`, at its first mention.
- *
- * Paper page: References (what this paper's Raw and Canvas mention), Citations (whose
- * Raw and Canvas, and which Vault notes, mention it), and a folded Bibliography of the providers' References,
- * Citations and the library Relation list. Opening the fold reads only caches; the
- * providers are asked only when the user clicks Fetch.
- *
- * Project canvas (src/ui/projectCanvas.ts): the tab's other surface, switched from the
- * header. The list is the header's library / collection scope; the canvas shows the
- * same Raw / Canvas links, plus citations from cached References, between the papers
- * the user places on it.
+ * A paper's page shows in the canvas's drawer (the item menu's "Open in Uniconnection"
+ * opens it there too): References (what this paper's Raw and Canvas mention) and
+ * Citations (whose Raw and Canvas, and which Vault notes, mention it), each partner
+ * with its mentions: the paragraph's text, a PDF button for each `zotero://open-pdf`
+ * link in that paragraph, and the Raw or Canvas holding it, which opens in Obsidian at
+ * the line or card holding the mention (`obsidian://unizero`). A Vault note shows only
+ * its name (from the snapshot the plugin sends, src/zotero/vaultMentionStore.ts);
+ * clicking it opens the note in Obsidian at its first mention. The page's title row
+ * carries Fetch References, which asks the providers for the paper's References (as
+ * the canvas's own Fetch buttons do): the canvas's dashed lines come from saved ones.
  *
  * Everything else is read locally (Zotero, the files). The writes are the Canvas
- * button on a paper without one, which creates it, empty, and the user's own project
- * canvas files.
+ * button on a paper without one, which creates it, empty, Fetch References, which
+ * saves what the providers return, and the user's own project canvas files.
  *
  * Host traps:
  * - Zotero saves its open tabs and restores them at startup by type; a type it has
@@ -40,8 +30,10 @@
  *   the tab-hook table exists it registers hooks that drop a stray saved tab.
  * - Zotero moves a tab to another window only through its type's `moveToNewWindow`
  *   (dragged out, or the tab menu) and `transfer` (dropped on another window's tab bar)
- *   hooks. Both carry the scope, surface and paper page; `restoreState` opens a tab only
- *   for that moved state, and a new window opens it once the add-on registers there.
+ *   hooks. Both carry the scope, the canvas and the drawer's paper; `restoreState` opens
+ *   a tab only for that moved state, and a new window opens it once the add-on registers
+ *   there. A state from a build that had an Overview (`mode: "overview"`) opens the
+ *   canvas.
  * - Tab types are split on "-" by Zotero, so the type has none. The internal type
  *   stays `unizeroHome` (renaming it would orphan saved state; AGENTS.md "Stable state").
  * - Zotero 9+ can hold several library views per window, each with its own items
@@ -49,12 +41,12 @@
  */
 
 import { config } from "../../package.json";
-import type { LiteratureCandidate, LiteratureSnapshot } from "../modules/literatureRelations";
+import type { LiteratureSnapshot } from "../modules/literatureRelations";
 import { scopedKey as scopedKeyOf, type MentionGroup, type PaperMention } from "../modules/paperLinkIndex";
 import { paperLinks, type PaperLinkRefresh } from "../zotero/paperLinkSources";
-import { vaultNoteKey, type VaultMention, type VaultNoteGroup } from "../modules/vaultMentionIndex";
+import type { VaultMention, VaultNoteGroup } from "../modules/vaultMentionIndex";
 import { vaultMentions } from "../zotero/vaultMentionStore";
-import { paperHighlights, sqlTime } from "../zotero/uniConnectionActivity";
+import { sqlTime } from "../zotero/uniConnectionActivity";
 import { openPdfAnchor } from "../zotero/pdfAnchors";
 import { launchObsidianURL } from "../zotero/obsidianLaunch";
 import { canvasAttachment, ensureCanvasAttachment } from "../zotero/canvasAdapter";
@@ -64,22 +56,12 @@ import { pdfAnchorPage } from "@unizero/links";
 import { PROJECT_CANVAS_CSS, ProjectCanvas } from "./projectCanvas";
 import type { CanvasPair } from "../projects/projectCanvasModel";
 import {
-  columnRows,
-  homeColumns,
   obsidianSourceURL,
   obsidianNoteURL,
   paperCredit,
-  shortAuthors,
-  type ActivityKind,
-  type HomeColumn,
   type HomeMention,
   type HomeNote,
-  type HomePair,
   type HomePaper,
-  type HomePartner,
-  type HomeQuery,
-  type HomeRow,
-  type HomeSort,
 } from "./unizeroHomeModel";
 import { create, localizer } from "./xhtml";
 
@@ -90,58 +72,32 @@ const BUTTON_CLASS = `${config.addonRef}-home-button`;
 const STYLE_ID = `${config.addonRef}-home-style`;
 const CLASS = "unizero-home";
 const RELOAD_DELAY_MS = 1500;
-/** Rows drawn per column before "Show more"; search narrows the rest. */
-const ROW_PAGE = 300;
-/** Partners shown under a row before "N more". */
-const PARTNER_PAGE = 5;
-/** Bibliography rows shown per list before "Show all". */
-const BIBLIOGRAPHY_PAGE = 50;
 
 type OpenTarget = "pdf" | "raw" | "canvas" | "library";
-type HomeMode = "overview" | "canvas";
-type BibliographyKind = "references" | "citations" | "relation";
-
-interface ColumnState extends HomeQuery {
-  limit: number;
-  ui: {
-    heading: HTMLElement;
-    list: HTMLElement;
-    search: HTMLInputElement;
-    sort: HTMLSelectElement;
-  };
-}
-
-interface BibliographyList {
-  snapshot?: LiteratureSnapshot;
-  loading: boolean;
-  message?: string;
-  all: boolean;
-}
 
 /** One paper's page; kept while the user moves between related papers. */
 interface PaperPage {
   scopedKey: string;
-  /** The Bibliography fold is open. */
-  open: boolean;
-  /** Caches have been read for this paper. */
-  read: boolean;
-  lists: Record<BibliographyKind, BibliographyList>;
+  /** Fetch References is asking the providers. */
+  fetching: boolean;
   /** Where the page shows; moving to a related paper stays there. */
   slot: PageSlot;
   /** References / Citations groups (`kind|key`) the user folded the other way from the slot's default. */
   toggled: Set<string>;
 }
 
-/** Where paper pages show: the tab's full page, or the project canvas's drawer. */
+/** Where paper pages show: the project canvas's drawer. */
 interface PageSlot {
   element: HTMLElement;
-  /** The project canvas's drawer: the canvas stays on show and closes it itself. */
+  /** The project canvas's drawer (the only slot): the canvas stays on show and closes it itself. */
   drawer: boolean;
   /** The page on show, and the pages behind it (Back). */
   page?: PaperPage;
   history: PaperPage[];
   /** The drawer: the paper whose node the canvas's pointer last came onto; its groups show unfolded. */
   peek?: string;
+  /** The canvas's controls for the page's title row (the paper's colour, or adding it). */
+  tools?: (scopedKey: string) => HTMLElement | undefined;
 }
 
 interface HomeView {
@@ -158,24 +114,11 @@ interface HomeView {
   refresh?: PaperLinkRefresh;
   /** Papers as the last load found them, each looked up once. */
   summary?: (key: string) => HomePaper | undefined;
-  /** The surface under the header when no paper page is on show. */
-  mode: HomeMode;
-  /** The project canvas surface, made the first time it is shown. */
+  /** The project canvas, the tab's surface. */
   canvas?: ProjectCanvas;
   /** Papers in scope, and the Raw / Canvas links between papers, as the last load found them. */
   scopePapers: HomePaper[];
   links: CanvasPair[];
-  data: Record<HomeColumn, HomeRow[]>;
-  /** Drawn rows by `column|scopedKey`, reused while the row and its partner fold are unchanged. */
-  drawn: Map<string, { row: HomeRow; all: boolean; element: HTMLElement }>;
-  selected?: { column: HomeColumn; key: string };
-  /** Partners the user folded; mentions show by default. By `column|row|partner`. */
-  collapsed: Set<string>;
-  /** Rows showing all their partners, by `column|row`. */
-  expanded: Set<string>;
-  columns: Record<HomeColumn, ColumnState>;
-  /** The tab's full paper page. */
-  tab: PageSlot;
   /** The paper page in the project canvas's drawer, while it is open. */
   drawer?: PageSlot;
   loading: boolean;
@@ -188,20 +131,21 @@ interface HomeView {
     collection: HTMLSelectElement;
     subcollections: HTMLInputElement;
     status: HTMLElement;
-    modes: Record<HomeMode, HTMLElement>;
-    columns: HTMLElement;
     surface: HTMLElement;
-    page: HTMLElement;
   };
 }
 
-/** What a tab moved to another window carries there: its scope, surface and paper page. */
+/** What a tab moved to another window carries there: its scope, canvas and drawer's paper. */
 interface MovedState {
   moved: true;
   libraryID: number;
   collectionKey: string;
   subcollections: boolean;
-  mode: HomeMode;
+  /** Always "canvas" now; builds with an Overview also wrote "overview", which opens the canvas. */
+  mode?: string;
+  /** The project canvas on show. */
+  canvas?: string;
+  /** The paper in the drawer. */
   paper?: string;
 }
 
@@ -211,14 +155,12 @@ interface WindowHooks {
   hookActions: string[];
 }
 
-/** The providers' bibliography, through the add-on's data plane (modules/views.ts). */
+/** The providers' References, through the add-on's data plane (modules/views.ts). */
 export interface UnizeroHomeDeps {
-  /** Saved References, Citations, or the library Relation list; never touches the network. */
-  cachedBibliography(item: Zotero.Item, kind: BibliographyKind): Promise<LiteratureSnapshot | undefined>;
-  /** Asks the providers; only on an explicit click. */
-  fetchBibliography(item: Zotero.Item, kind: "references" | "citations", refresh: boolean): Promise<LiteratureSnapshot>;
-  /** The next page of provider Citations. */
-  loadMoreCitations(item: Zotero.Item): Promise<LiteratureSnapshot>;
+  /** Saved References; never touches the network. */
+  cachedReferences(item: Zotero.Item): Promise<LiteratureSnapshot | undefined>;
+  /** Asks the providers; only on an explicit click. `refresh` asks again when some are saved. */
+  fetchReferences(item: Zotero.Item, refresh: boolean): Promise<LiteratureSnapshot>;
 }
 
 function option(doc: Document, value: string, label: string): HTMLOptionElement {
@@ -289,22 +231,6 @@ function vaultHomeMention(mention: VaultMention): HomeMention {
   };
 }
 
-/** Vault notes' mentions as note → cited pairs; the note's key stands where a citing paper's would. */
-function vaultPairs(mentions: VaultMention[], summary: Summaries): HomePair[] {
-  const pairs = new Map<string, HomePair>();
-  for (const mention of mentions) {
-    const citing = vaultNoteKey(mention.note), cited = scopedKeyOf(mention.cited);
-    const key = `${citing}|${cited}`;
-    let pair = pairs.get(key);
-    if (!pair) {
-      pair = { citing, cited, missing: !summary(cited), mentions: [], note: mention.note };
-      pairs.set(key, pair);
-    }
-    pair.mentions.push(vaultHomeMention(mention));
-  }
-  return [...pairs.values()];
-}
-
 function syncedAgo(time: number): string {
   const minutes = Math.floor((Date.now() - time) / 60_000);
   if (minutes < 1) { return t("just-now", "just now"); }
@@ -312,22 +238,6 @@ function syncedAgo(time: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) { return t("hours-ago", "{ $count } h ago", { count: hours }); }
   return relativeTime(time);
-}
-
-/** The index's mentions as citing → cited pairs. */
-function homePairs(mentions: PaperMention[], summary: Summaries): HomePair[] {
-  const pairs = new Map<string, HomePair>();
-  for (const mention of mentions) {
-    const citing = scopedKeyOf(mention.citing), cited = scopedKeyOf(mention.cited);
-    const key = `${citing}|${cited}`;
-    let pair = pairs.get(key);
-    if (!pair) {
-      pair = { citing, cited, missing: !summary(cited), mentions: [] };
-      pairs.set(key, pair);
-    }
-    pair.mentions.push(homeMention(mention));
-  }
-  return [...pairs.values()];
 }
 
 /** Paper-to-paper Raw / Canvas links, once per pair. */
@@ -347,19 +257,8 @@ function relativeTime(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
 }
 
-function activityLabel(kind: ActivityKind): string {
-  switch (kind) {
-    case "highlight": return t("activity-highlight", "Highlighted");
-    case "mention": return t("activity-mention", "Mentioned");
-  }
-}
-
 function emptyPage(scopedKey: string, slot: PageSlot): PaperPage {
-  const list = (): BibliographyList => ({ loading: false, all: false });
-  return {
-    scopedKey, open: false, read: false, lists: { references: list(), citations: list(), relation: list() }, slot,
-    toggled: new Set(),
-  };
+  return { scopedKey, fetching: false, slot, toggled: new Set() };
 }
 
 export class UnizeroHome {
@@ -433,13 +332,15 @@ export class UnizeroHome {
     return id;
   }
 
-  /** Open Uniconnection on `item`'s paper page (the item context menu). */
+  /**
+   * Open Uniconnection with `item`'s paper page in the canvas's drawer (the item context
+   * menu, the item pane): its node selected when it is on the canvas, alone otherwise.
+   */
   public openPaper(win: Window, item: Zotero.Item): void {
     const paper = item.isRegularItem() ? item : item.parentItem;
     if (!paper || paper.deleted) { return; }
     this.open(win);
-    const view = this.views.get(win);
-    if (view) { this.showPaper(view, view.tab, `${paper.libraryID}:${paper.key}`); }
+    this.views.get(win)?.canvas?.showPaper(`${paper.libraryID}:${paper.key}`);
   }
 
   // ------------------------------------------------------------------ host
@@ -458,8 +359,9 @@ export class UnizeroHome {
       libraryID: view.libraryID,
       collectionKey: view.collectionKey,
       subcollections: view.subcollections,
-      mode: view.mode,
-      ...(view.tab.page ? { paper: view.tab.page.scopedKey } : {}),
+      mode: "canvas",
+      ...(view.canvas?.canvasID ? { canvas: view.canvas.canvasID } : {}),
+      ...(view.canvas?.drawerPaper ? { paper: view.canvas.drawerPaper } : {}),
     };
   }
 
@@ -467,10 +369,10 @@ export class UnizeroHome {
     view.libraryID = Number(state.libraryID) || Zotero.Libraries.userLibraryID;
     view.collectionKey = String(state.collectionKey || "");
     view.subcollections = Boolean(state.subcollections);
-    view.selected = undefined;
-    this.setMode(view, state.mode === "canvas" ? "canvas" : "overview");
+    // `mode` is not read: the canvas is the only surface, whatever an older build wrote.
     void this.load(view);
-    if (state.paper) { this.showPaper(view, view.tab, String(state.paper)); }
+    if (state.canvas) { view.canvas?.openCanvas(String(state.canvas)); }
+    if (state.paper) { view.canvas?.showPaper(String(state.paper)); }
   }
 
   /**
@@ -492,7 +394,6 @@ export class UnizeroHome {
     const view = this.views.get(win);
     if (!view) { return; }
     view.generation += 1;
-    view.drawn.clear();
     view.canvas?.destroy();
     view.canvas = undefined;
     this.views.delete(win);
@@ -664,16 +565,6 @@ export class UnizeroHome {
     const root = create(doc, "div", CLASS);
     const header = create(doc, "div", `${CLASS}__header`);
     header.append(create(doc, "div", `${CLASS}__title`, t("title", "Uniconnection")));
-    const switcher = create(doc, "div", `${CLASS}__modes`);
-    switcher.setAttribute("role", "tablist");
-    const modes = {
-      overview: create(doc, "div", `${CLASS}__mode`, t("mode-overview", "Overview")),
-      canvas: create(doc, "div", `${CLASS}__mode`, t("mode-canvas", "Project canvas")),
-    };
-    modes.canvas.title = t("mode-canvas-hint", "Arrange papers on a canvas and see how they cite each other");
-    for (const each of Object.values(modes)) { each.setAttribute("role", "tab"); }
-    switcher.append(modes.overview, modes.canvas);
-    header.append(switcher);
     const library = create(doc, "select", `${CLASS}__select`);
     const collection = create(doc, "select", `${CLASS}__select`);
     const subLabel = create(doc, "label", `${CLASS}__check`);
@@ -686,41 +577,25 @@ export class UnizeroHome {
     const status = create(doc, "div", `${CLASS}__status`);
     header.append(library, collection, subLabel, refresh, status);
 
-    const columnsElement = create(doc, "div", `${CLASS}__columns`);
     const surface = create(doc, "div", `${CLASS}__surface`);
-    surface.hidden = true;
-    const page = create(doc, "div", `${CLASS}__page`);
-    page.hidden = true;
-    root.append(header, columnsElement, surface, page);
+    root.append(header, surface);
     container.append(root);
 
     const view: HomeView = {
       win, tabID, root, libraryID, collectionKey, subcollections: false,
-      paperCount: 0, data: { references: [], citations: [] }, drawn: new Map(),
-      mode: "overview", scopePapers: [], links: [],
-      collapsed: new Set(), expanded: new Set(),
-      columns: {} as Record<HomeColumn, ColumnState>,
-      tab: { element: page, drawer: false, history: [] },
+      paperCount: 0, scopePapers: [], links: [],
       loading: false, generation: 0, stale: false,
-      ui: { library, collection, subcollections, status, modes, columns: columnsElement, surface, page },
+      ui: { library, collection, subcollections, status, surface },
     };
-    this.markMode(view);
-    modes.overview.addEventListener("click", () => this.setMode(view, "overview"));
-    modes.canvas.addEventListener("click", () => this.setMode(view, "canvas"));
-    for (const column of ["references", "citations"] as const) {
-      view.columns[column] = this.column(view, column, columnsElement);
-    }
+    view.canvas = this.makeCanvas(view);
 
     library.addEventListener("change", () => {
       view.libraryID = Number(library.value);
       view.collectionKey = "";
-      view.selected = undefined;
-      this.showOverview(view);
       void this.load(view);
     });
     collection.addEventListener("change", () => {
       view.collectionKey = collection.value;
-      this.showOverview(view);
       void this.load(view);
     });
     subcollections.addEventListener("change", () => {
@@ -731,49 +606,21 @@ export class UnizeroHome {
     return view;
   }
 
-  private column(view: HomeView, column: HomeColumn, parent: HTMLElement): ColumnState {
-    const doc = view.win.document;
-    const element = create(doc, "div", `${CLASS}__column`);
-    element.dataset.column = column;
-    const heading = create(doc, "div", `${CLASS}__heading`);
-    const hint = create(doc, "div", `${CLASS}__hint`, column === "references"
-      ? t("references-hint", "Papers by latest activity — mentions written in their Raw or Canvas, annotations — and what each mentions")
-      : t("citations-hint", "Papers mentioned in other papers' Raw or Canvas, and who mentions them"));
-    const toolbar = create(doc, "div", `${CLASS}__toolbar`);
-    const search = create(doc, "input", `${CLASS}__search`);
-    search.type = "search";
-    search.placeholder = t("search", "Search titles, authors, years and mentions");
-    const sort = create(doc, "select", `${CLASS}__select`);
-    sort.append(
-      option(doc, "default", column === "references"
-        ? t("sort-recent-activity", "Recent activity")
-        : t("sort-recent-cited", "Recently mentioned")),
-      option(doc, "count", column === "references"
-        ? t("sort-most-quoting", "Mentions most papers")
-        : t("sort-most-cited", "Mentioned by most papers")),
-      option(doc, "dateAdded", t("sort-added", "Date added")),
-      option(doc, "year", t("sort-year", "Year")),
-    );
-    toolbar.append(search, sort);
-    const list = create(doc, "div", `${CLASS}__list`);
-    list.setAttribute("role", "listbox");
-    element.append(heading, hint, toolbar, list);
-    parent.append(element);
-
-    const state: ColumnState = {
-      column, sort: "default", query: "", limit: ROW_PAGE,
-      ui: { heading, list, search, sort },
-    };
-    search.addEventListener("input", () => {
-      state.query = search.value;
-      state.limit = ROW_PAGE;
-      this.drawColumn(view, state);
-    });
-    sort.addEventListener("change", () => {
-      state.sort = sort.value as HomeSort;
-      this.drawColumn(view, state);
-    });
-    return state;
+  private makeCanvas(view: HomeView): ProjectCanvas {
+    return new ProjectCanvas({
+      win: view.win,
+      paper: (key) => (view.summary ?? summaryOf)(key),
+      files: (key) => {
+        const item = itemOf(key);
+        return item ? attachmentSummary(item) : { hasPDF: false, hasRaw: false, hasCanvas: false };
+      },
+      open: (key, target) => { void this.openTarget(view, key, target); },
+      showPaper: (key, element, tools) => this.showDrawer(view, key, element, tools),
+      hidePaper: () => { view.drawer = undefined; },
+      peekPaper: (key) => this.peek(view, key),
+      reveal: (itemID) => this.reveal(view, itemID),
+      fetchReferences: (item) => this.deps.fetchReferences(item, false),
+    }, view.ui.surface);
   }
 
   private async load(view: HomeView, rebuild = false): Promise<void> {
@@ -785,7 +632,6 @@ export class UnizeroHome {
     if (!homeLibraries().some((each) => each.libraryID === view.libraryID)) {
       view.libraryID = Zotero.Libraries.userLibraryID;
       view.collectionKey = "";
-      view.selected = undefined;
     }
     this.drawScope(view);
     this.drawStatus(view);
@@ -797,19 +643,14 @@ export class UnizeroHome {
       const items = await this.scopeItems(view);
       // A deleted collection falls back to the whole library; show that in the picker.
       if (view.collectionKey !== collectionKey && generation === view.generation) { this.drawScope(view); }
-      const highlights = await paperHighlights(view.libraryID);
       if (generation !== view.generation) { return; }
       const scope = new Map(items.map((item) => [`${item.libraryID}:${item.key}`, item]));
       view.paperCount = scope.size;
       view.refresh = refresh;
       const summary = cachedSummaries();
       view.summary = summary;
-      const mentions = paperLinks.index.mentions();
-      view.data = homeColumns({ keys: scope.keys(), paper: (key) => paperOf(scope.get(key)!) },
-        [...homePairs(mentions, summary), ...vaultPairs(vaultMentions.index.mentions(), summary)],
-        { highlights }, summary);
       view.scopePapers = [...scope.keys()].map((key) => summary(key)).filter((each): each is HomePaper => Boolean(each));
-      view.links = linkPairs(mentions);
+      view.links = linkPairs(paperLinks.index.mentions());
       view.canvas?.update(view.scopePapers, view.links);
     } catch (error) {
       if (generation !== view.generation) { return; }
@@ -905,216 +746,7 @@ export class UnizeroHome {
   private draw(view: HomeView): void {
     if (!view.root.isConnected) { return; }
     this.drawStatus(view);
-    for (const column of ["references", "citations"] as const) { this.drawColumn(view, view.columns[column]); }
-    for (const slot of [view.tab, view.drawer]) {
-      if (slot?.page) { this.drawPage(view, slot); }
-    }
-  }
-
-  private drawColumn(view: HomeView, state: ColumnState): void {
-    const doc = view.win.document;
-    const rows = columnRows(view.data[state.column], state);
-    const label = state.column === "references"
-      ? t("column-references", "References")
-      : t("column-citations", "Citations");
-    state.ui.heading.textContent = `${label} · ${rows.length}`;
-    const list = state.ui.list;
-    const scrollTop = list.scrollTop;
-    list.replaceChildren();
-    if (!rows.length) {
-      list.append(create(doc, "div", `${CLASS}__empty`, view.loading
-        ? t("loading", "Reading Raw and Canvas files…")
-        : state.column === "references"
-          ? t("references-empty", "Nothing has happened to the papers here yet: no annotations, and no paper mentioned in their Raw or Canvas.")
-          : t("citations-empty", "No paper here is mentioned in another paper's Raw or Canvas yet.")));
-      return;
-    }
-    // Rows from an earlier load are not coming back.
-    const current = new Set(view.data[state.column]);
-    for (const [key, drawn] of view.drawn) {
-      if (key.startsWith(`${state.column}|`) && !current.has(drawn.row)) { view.drawn.delete(key); }
-    }
-    const linked = this.linked(view, state.column);
-    for (const row of rows.slice(0, state.limit)) { list.append(this.drawnRow(view, state, row, linked)); }
-    if (rows.length > state.limit) {
-      const more = create(doc, "div", `${CLASS}__action ${CLASS}__more`,
-        t("show-more", "Show { $count } more", { count: Math.min(ROW_PAGE, rows.length - state.limit) }));
-      more.setAttribute("role", "button");
-      more.addEventListener("click", () => {
-        state.limit += ROW_PAGE;
-        this.drawColumn(view, state);
-      });
-      list.append(more);
-    }
-    list.scrollTop = scrollTop;
-  }
-
-  /**
-   * The row's element, reused from the last draw while the row object (replaced on
-   * every load) and its partner fold are unchanged: searching and sorting then
-   * re-append nodes instead of rebuilding them and re-reading every paper's
-   * attachments. Selection is marked afresh; partner folds are kept in place.
-   */
-  private drawnRow(view: HomeView, state: ColumnState, row: HomeRow, linked: Set<string>): HTMLElement {
-    const key = `${state.column}|${row.scopedKey}`;
-    const all = view.expanded.has(key);
-    const known = view.drawn.get(key);
-    if (known && known.row === row && known.all === all) {
-      this.markRow(view, state.column, known.element, row.scopedKey, linked);
-      return known.element;
-    }
-    const element = this.rowElement(view, state, row, linked);
-    view.drawn.set(key, { row, all, element });
-    return element;
-  }
-
-  private markRow(view: HomeView, column: HomeColumn, element: HTMLElement, key: string, linked: Set<string>): void {
-    const selected = view.selected?.column === column && view.selected.key === key;
-    element.classList.toggle("is-selected", selected);
-    element.setAttribute("aria-selected", String(selected));
-    element.classList.toggle("is-linked", linked.has(key));
-  }
-
-  /** Papers to highlight in `column`: the selected paper's partners from the other column. */
-  private linked(view: HomeView, column: HomeColumn): Set<string> {
-    const selected = view.selected;
-    if (!selected || selected.column === column) { return new Set(); }
-    const row = view.data[selected.column].find((each) => each.scopedKey === selected.key);
-    return new Set(row?.partners.map((each) => each.scopedKey) || []);
-  }
-
-  private rowElement(view: HomeView, state: ColumnState, row: HomeRow, linked: Set<string>): HTMLElement {
-    const doc = view.win.document;
-    const references = state.column === "references";
-    const element = create(doc, "div", `${CLASS}__row`);
-    element.setAttribute("role", "option");
-    element.tabIndex = 0;
-    element.dataset.key = row.scopedKey;
-    this.markRow(view, state.column, element, row.scopedKey, linked);
-
-    const head = create(doc, "div", `${CLASS}__head`);
-    head.title = t("row-hint", "Click to select, double-click to open this paper's page");
-    head.append(this.icon(doc, row.paper), this.paperText(doc, row.paper, `${CLASS}__text`));
-    const meta = create(doc, "div", `${CLASS}__meta`);
-    if (references && row.highlights) {
-      const highlights = create(doc, "span", `${CLASS}__badge`, `🖍 ${row.highlights}`);
-      highlights.title = t("highlights", "{ $count } annotations", { count: row.highlights });
-      meta.append(highlights);
-    }
-    const papers = row.partners.filter((each) => !each.note).length;
-    const notes = row.partners.length - papers;
-    if (papers) {
-      const badge = create(doc, "span", `${CLASS}__badge`, `${references ? "→" : "←"} ${papers}`);
-      badge.title = references
-        ? t("quoting", "Mentions { $count } papers", { count: papers })
-        : t("quoted-by", "Mentioned by { $count } papers", { count: papers });
-      meta.append(badge);
-    }
-    if (notes) {
-      const badge = create(doc, "span", `${CLASS}__badge ${CLASS}__badge--note`, `✎ ${notes}`);
-      badge.title = t("noted-by", "Mentioned in { $count } Vault notes", { count: notes });
-      meta.append(badge);
-    }
-    if (row.mentions) {
-      const mentions = create(doc, "span", `${CLASS}__badge ${CLASS}__badge--quote`, `❝ ${row.mentions}`);
-      mentions.title = t("mentions", "{ $count } mentions", { count: row.mentions });
-      meta.append(mentions);
-    }
-    if (row.time) {
-      const time = create(doc, "span", `${CLASS}__time`,
-        row.activity ? `${activityLabel(row.activity.kind)} · ${relativeTime(row.time)}` : relativeTime(row.time));
-      time.title = new Date(row.time).toLocaleString();
-      meta.append(time);
-    }
-    head.append(meta);
-    element.append(head, this.actions(view, row.scopedKey, `${CLASS}__actions`));
-
-    if (row.partners.length) {
-      const partners = create(doc, "div", `${CLASS}__partners`);
-      const id = `${state.column}|${row.scopedKey}`;
-      const all = view.expanded.has(id);
-      const shown = all ? row.partners : row.partners.slice(0, PARTNER_PAGE);
-      for (const partner of shown) { partners.append(this.partnerElement(view, state, row, partner)); }
-      if (row.partners.length > PARTNER_PAGE) {
-        const toggle = create(doc, "div", `${CLASS}__partner-more`, all
-          ? t("fewer", "Show fewer")
-          : t("partners-more", "{ $count } more", { count: row.partners.length - PARTNER_PAGE }));
-        toggle.setAttribute("role", "button");
-        toggle.addEventListener("click", (event) => {
-          event.stopPropagation();
-          if (all) { view.expanded.delete(id); } else { view.expanded.add(id); }
-          this.drawColumn(view, state);
-        });
-        partners.append(toggle);
-      }
-      element.append(partners);
-    }
-
-    head.addEventListener("click", (event) => {
-      if (event.ctrlKey || event.metaKey) {
-        this.reveal(view, row.paper.itemID);
-        return;
-      }
-      const current = view.selected?.column === state.column && view.selected.key === row.scopedKey;
-      view.selected = current ? undefined : { column: state.column, key: row.scopedKey };
-      // In place, so a double-click lands on the same element.
-      this.applySelection(view);
-    });
-    head.addEventListener("dblclick", () => { this.showPaper(view, view.tab, row.scopedKey); });
-    element.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && event.target === element) { this.showPaper(view, view.tab, row.scopedKey); }
-    });
-    return element;
-  }
-
-  /** One paper the row mentions (References) or that mentions it (Citations); opens to the mentions. */
-  private partnerElement(view: HomeView, state: ColumnState, row: HomeRow, partner: HomePartner): HTMLElement {
-    if (partner.note) { return this.noteElement(view, partner.note, partner.mentions); }
-    const doc = view.win.document;
-    const id = `${state.column}|${row.scopedKey}|${partner.scopedKey}`;
-    const open = !view.collapsed.has(id);
-    const element = create(doc, "div", `${CLASS}__partner`);
-    element.classList.toggle("is-open", open);
-    element.classList.toggle("is-missing", !partner.paper);
-    const line = create(doc, "div", `${CLASS}__partner-line`);
-    const chevron = create(doc, "span", `${CLASS}__chevron`, open ? "▾" : "▸");
-    line.append(chevron);
-    if (partner.paper) {
-      line.append(this.paperText(doc, partner.paper, `${CLASS}__partner-text`));
-    } else {
-      line.append(create(doc, "span", `${CLASS}__partner-text`, t("missing", "Not in the library")));
-    }
-    const meta = create(doc, "span", `${CLASS}__partner-meta`, `❝ ${partner.mentions.length}`);
-    if (partner.time) { meta.textContent += ` · ${relativeTime(partner.time)}`; }
-    line.append(meta);
-    if (partner.paper) {
-      line.append(this.actions(view, partner.scopedKey, `${CLASS}__partner-actions`));
-    }
-    line.title = t("partner-hint", "Click to fold, double-click to open this paper's page");
-    // A References row's mentions sit in the row's own notes; a Citations row's in the partner's.
-    const citing = state.column === "references" ? row.scopedKey : partner.scopedKey;
-    line.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if ((event.ctrlKey || event.metaKey) && partner.paper) {
-        this.reveal(view, partner.paper.itemID);
-        return;
-      }
-      // In place, so a double-click lands on the same element.
-      const opening = view.collapsed.has(id);
-      if (opening) { view.collapsed.delete(id); } else { view.collapsed.add(id); }
-      element.classList.toggle("is-open", opening);
-      chevron.textContent = opening ? "▾" : "▸";
-      element.querySelector(`.${CLASS}__passages`)?.remove();
-      if (opening) { element.append(this.mentionsElement(view, citing, partner.mentions)); }
-    });
-    line.addEventListener("dblclick", (event) => {
-      event.stopPropagation();
-      if (partner.paper) { this.showPaper(view, view.tab, partner.scopedKey); }
-    });
-    element.append(line);
-
-    if (open) { element.append(this.mentionsElement(view, citing, partner.mentions)); }
-    return element;
+    if (view.drawer?.page) { this.drawPage(view, view.drawer); }
   }
 
   private mentionsElement(view: HomeView, citing: string, mentions: HomeMention[]): HTMLElement {
@@ -1161,16 +793,6 @@ export class UnizeroHome {
     });
     element.addEventListener("dblclick", (event) => event.stopPropagation());
     return element;
-  }
-
-  /** Re-mark the selected row and its partners in the other column without redrawing. */
-  private applySelection(view: HomeView): void {
-    for (const column of ["references", "citations"] as const) {
-      const linked = this.linked(view, column);
-      for (const row of Array.from(view.columns[column].ui.list.querySelectorAll(`.${CLASS}__row`)) as HTMLElement[]) {
-        this.markRow(view, column, row, row.dataset.key || "", linked);
-      }
-    }
   }
 
   /** Buttons opening what the paper has: PDF, Raw, Canvas (made on demand), library. */
@@ -1308,20 +930,23 @@ export class UnizeroHome {
     slot.page = slot.history.pop();
     if (slot.page) {
       this.drawPage(view, slot);
-    } else if (slot.drawer) {
+    } else {
       // The drawer's first paper was deleted: the canvas closes the drawer.
       slot.element.replaceChildren();
       view.canvas?.closePaper();
-    } else {
-      this.showOverview(view);
     }
   }
 
   /** The project canvas shows `scopedKey` in its drawer, a fresh page unless it is already there. */
-  private showDrawer(view: HomeView, scopedKey: string, element: HTMLElement): void {
+  private showDrawer(
+    view: HomeView,
+    scopedKey: string,
+    element: HTMLElement,
+    tools: (scopedKey: string) => HTMLElement | undefined,
+  ): void {
     const current = view.drawer;
     if (current?.element === element && current.page?.scopedKey === scopedKey) { return; }
-    view.drawer = { element, drawer: true, history: [] };
+    view.drawer = { element, drawer: true, history: [], tools };
     this.showPaper(view, view.drawer, scopedKey);
   }
 
@@ -1342,47 +967,6 @@ export class UnizeroHome {
     first?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
-  /** Leave any paper page for the current surface: the overview or the project canvas. */
-  private showOverview(view: HomeView): void {
-    view.tab.page = undefined;
-    view.tab.history = [];
-    view.ui.page.hidden = true;
-    view.ui.page.replaceChildren();
-    view.ui.columns.hidden = view.mode !== "overview";
-    view.ui.surface.hidden = view.mode !== "canvas";
-  }
-
-  private setMode(view: HomeView, mode: HomeMode): void {
-    if (mode === "canvas" && !view.canvas) {
-      view.canvas = new ProjectCanvas({
-        win: view.win,
-        paper: (key) => (view.summary ?? summaryOf)(key),
-        files: (key) => {
-          const item = itemOf(key);
-          return item ? attachmentSummary(item) : { hasPDF: false, hasRaw: false, hasCanvas: false };
-        },
-        open: (key, target) => { void this.openTarget(view, key, target); },
-        showPaper: (key, element) => this.showDrawer(view, key, element),
-        hidePaper: () => { view.drawer = undefined; },
-        peekPaper: (key) => this.peek(view, key),
-        reveal: (itemID) => this.reveal(view, itemID),
-        fetchReferences: (item) => this.deps.fetchBibliography(item, "references", false),
-      }, view.ui.surface);
-      view.canvas.update(view.scopePapers, view.links);
-    }
-    view.mode = mode;
-    this.markMode(view);
-    this.showOverview(view);
-  }
-
-  private markMode(view: HomeView): void {
-    for (const [mode, element] of Object.entries(view.ui.modes) as Array<[HomeMode, HTMLElement]>) {
-      const selected = mode === view.mode;
-      element.classList.toggle("is-selected", selected);
-      element.setAttribute("aria-selected", String(selected));
-    }
-  }
-
   private drawPage(view: HomeView, slot: PageSlot): void {
     const page = slot.page;
     if (!page || !view.root.isConnected) { return; }
@@ -1395,25 +979,22 @@ export class UnizeroHome {
     }
     const paper = paperOf(item);
     const scrollTop = slot.element.scrollTop;
-    if (!slot.drawer) {
-      view.ui.columns.hidden = true;
-      view.ui.surface.hidden = true;
-      slot.element.hidden = false;
-    }
 
     const header = create(doc, "div", `${CLASS}__page-header`);
     // The drawer's first page has no Back: the canvas closes the drawer.
-    if (slot.history.length || !slot.drawer) {
-      const back = create(doc, "div", `${CLASS}__action`, slot.history.length
-        ? t("back", "← Back")
-        : t("back-overview", "← Uniconnection"));
+    if (slot.history.length) {
+      const back = create(doc, "div", `${CLASS}__action`, t("back", "← Back"));
       back.setAttribute("role", "button");
       back.addEventListener("click", () => this.back(view, slot));
       header.append(back);
     }
     const title = create(doc, "div", `${CLASS}__page-title`);
     title.append(this.icon(doc, paper), this.paperText(doc, paper, `${CLASS}__page-text`));
-    header.append(title, this.actions(view, page.scopedKey, `${CLASS}__actions ${CLASS}__page-actions`));
+    const actions = this.actions(view, page.scopedKey, `${CLASS}__actions ${CLASS}__page-actions`);
+    actions.append(this.fetchReferencesButton(view, page, item));
+    const tools = slot.tools?.(page.scopedKey);
+    if (tools) { actions.append(tools); }
+    header.append(title, actions);
 
     const reference = { libraryID: item.libraryID, itemKey: item.key };
     const sections = [
@@ -1421,8 +1002,9 @@ export class UnizeroHome {
       this.relationSection(view, slot, "citations", paperLinks.index.citations(reference), page.scopedKey,
         vaultMentions.index.citations(reference)),
     ];
-    slot.element.replaceChildren(header, ...sections, this.bibliographyElement(view, page, item));
+    slot.element.replaceChildren(header, ...sections);
     slot.element.scrollTop = scrollTop;
+    view.canvas?.paperShown(page.scopedKey);
   }
 
   /** References: what this paper's notes mention. Citations: whose notes, and which Vault notes, mention it. */
@@ -1498,145 +1080,53 @@ export class UnizeroHome {
     return element;
   }
 
-  // ------------------------------------------------------------------ bibliography
+  // ------------------------------------------------------------------ references
 
-  private bibliographyElement(view: HomeView, page: PaperPage, item: Zotero.Item): HTMLElement {
-    const doc = view.win.document;
-    const details = create(doc, "details", `${CLASS}__bibliography`);
-    details.open = page.open;
-    const summary = create(doc, "summary", `${CLASS}__heading`, t("bibliography", "Bibliography (providers)"));
-    summary.title = t("bibliography-hint", "The providers' References and Citations, and related papers in the library. Opening reads only what is saved; nothing is fetched until you click Fetch.");
-    details.append(summary);
-    details.addEventListener("toggle", () => {
-      if (page.open === details.open) { return; }
-      page.open = details.open;
-      if (page.open && !page.read) { void this.readBibliography(view, page, item); }
-    });
-    if (!page.open) { return details; }
-    for (const kind of ["references", "citations", "relation"] as const) {
-      details.append(this.bibliographyList(view, page, item, kind));
-    }
-    return details;
+  /**
+   * Fetch References: the page's one way to the providers, on a click only. What they
+   * return is saved and becomes the canvas's dashed lines; with References already
+   * saved, it asks again.
+   */
+  private fetchReferencesButton(view: HomeView, page: PaperPage, item: Zotero.Item): HTMLElement {
+    const button = this.button(view.win.document, page.fetching
+      ? t("references-fetching", "Fetching References…")
+      : t("references-fetch", "Fetch References"),
+    t("references-fetch-hint", "Ask the providers for this paper's References (again, if some are saved); the project canvas's dashed lines come from them"),
+    () => { void this.fetchReferences(view, page, item); }, "references");
+    button.classList.toggle("is-busy", page.fetching);
+    return button;
   }
 
-  /** Saved lists only: opening the fold never reaches a provider. */
-  private async readBibliography(view: HomeView, page: PaperPage, item: Zotero.Item): Promise<void> {
-    page.read = true;
-    for (const kind of ["references", "citations", "relation"] as const) { page.lists[kind].loading = true; }
-    this.redrawPage(view, page);
-    await Promise.all((["references", "citations", "relation"] as const).map(async (kind) => {
-      const list = page.lists[kind];
-      try {
-        list.snapshot = await this.deps.cachedBibliography(item, kind);
-      } catch (error) {
-        list.message = String((error as Error)?.message || error);
-      } finally {
-        list.loading = false;
-      }
-    }));
-    this.redrawPage(view, page);
-  }
-
-  private async fetchBibliography(
-    view: HomeView,
-    page: PaperPage,
-    item: Zotero.Item,
-    kind: "references" | "citations",
-    action: "fetch" | "refresh" | "more",
-  ): Promise<void> {
-    const list = page.lists[kind];
-    if (list.loading) { return; }
-    list.loading = true;
-    list.message = undefined;
+  private async fetchReferences(view: HomeView, page: PaperPage, item: Zotero.Item): Promise<void> {
+    if (page.fetching) { return; }
+    page.fetching = true;
     this.redrawPage(view, page);
     try {
-      list.snapshot = action === "more"
-        ? await this.deps.loadMoreCitations(item)
-        : await this.deps.fetchBibliography(item, kind, action === "refresh");
+      const saved = await this.deps.cachedReferences(item);
+      const snapshot = await this.deps.fetchReferences(item, Boolean(saved));
+      if (this.live(view)) {
+        this.notice(view, t("references-fetched", "{ $count } References saved for { $paper }", {
+          count: snapshot.items.length, paper: paperCredit(paperOf(item)) || String(item.getField("title") || ""),
+        }));
+        view.canvas?.referencesChanged();
+      }
     } catch (error) {
-      list.message = String((error as Error)?.message || error);
+      ztoolkit.log("[uniconnection] fetching References failed", error);
+      if (this.live(view)) {
+        this.notice(view, t("references-failed", "Could not fetch References: { $error }", {
+          error: String((error as Error)?.message || error),
+        }));
+      }
     } finally {
-      list.loading = false;
+      page.fetching = false;
       this.redrawPage(view, page);
     }
   }
 
-  /** Redraw only while `page` is still the one on show in a live tab or an open drawer. */
+  /** Redraw only while `page` is still the one on show in an open drawer of a live tab. */
   private redrawPage(view: HomeView, page: PaperPage): void {
     const slot = page.slot;
-    if (this.live(view) && slot.page === page && (slot === view.tab || slot === view.drawer)) { this.drawPage(view, slot); }
-  }
-
-  private bibliographyList(view: HomeView, page: PaperPage, item: Zotero.Item, kind: BibliographyKind): HTMLElement {
-    const doc = view.win.document;
-    const list = page.lists[kind];
-    const element = create(doc, "div", `${CLASS}__bib-list`);
-    const head = create(doc, "div", `${CLASS}__bib-head`);
-    const label = kind === "references"
-      ? t("bib-references", "References")
-      : kind === "citations" ? t("bib-citations", "Cited by") : t("bib-relation", "Related in your library");
-    const items = list.snapshot?.items || [];
-    const count = list.snapshot ? ` · ${kind === "citations" ? list.snapshot.total || items.length : items.length}` : "";
-    head.append(create(doc, "span", `${CLASS}__bib-title`, `${label}${count}`));
-    if (kind !== "relation") {
-      const fetch = list.snapshot ? "refresh" : "fetch";
-      head.append(this.button(doc, list.loading
-        ? t("bib-loading", "Loading…")
-        : fetch === "refresh" ? t("bib-refetch", "Fetch again") : t("bib-fetch", "Fetch from providers"),
-      t("bib-fetch-hint", "Ask the providers for this list"),
-      () => { void this.fetchBibliography(view, page, item, kind, fetch); }));
-      if (kind === "citations" && list.snapshot?.hasMore && !list.loading) {
-        head.append(this.button(doc, t("bib-more", "Load more"), t("bib-more-hint", "Fetch the next page"),
-          () => { void this.fetchBibliography(view, page, item, kind, "more"); }));
-      }
-    }
-    element.append(head);
-    if (list.message) { element.append(create(doc, "div", `${CLASS}__empty`, list.message)); }
-    if (!list.snapshot) {
-      if (!list.loading && page.read && !list.message) {
-        element.append(create(doc, "div", `${CLASS}__empty`, kind === "relation"
-          ? t("bib-relation-empty", "No library paper shares References with this one yet.")
-          : t("bib-nothing-saved", "Nothing saved for this paper yet.")));
-      }
-      return element;
-    }
-    if (!items.length) {
-      element.append(create(doc, "div", `${CLASS}__empty`, t("bib-empty", "The list is empty.")));
-      return element;
-    }
-    const shown = list.all ? items : items.slice(0, BIBLIOGRAPHY_PAGE);
-    for (const candidate of shown) { element.append(this.candidateElement(view, page.slot, candidate)); }
-    if (items.length > shown.length) {
-      const more = create(doc, "div", `${CLASS}__partner-more`,
-        t("bib-show-all", "Show all { $count }", { count: items.length }));
-      more.setAttribute("role", "button");
-      more.addEventListener("click", () => {
-        list.all = true;
-        this.redrawPage(view, page);
-      });
-      element.append(more);
-    }
-    return element;
-  }
-
-  private candidateElement(view: HomeView, slot: PageSlot, candidate: LiteratureCandidate): HTMLElement {
-    const doc = view.win.document;
-    const element = create(doc, "div", `${CLASS}__bib-row`);
-    const libraryItem = candidate.membership.inLibrary && candidate.membership.itemID
-      ? Zotero.Items.get(candidate.membership.itemID) as Zotero.Item | false
-      : false;
-    const authors = shortAuthors(candidate.authors || []);
-    const credit = authors && candidate.year ? `${authors} (${candidate.year})` : authors || candidate.year || "";
-    if (credit) { element.append(create(doc, "span", `${CLASS}__credit`, `${credit} `)); }
-    element.append(create(doc, "span", `${CLASS}__name`, candidate.title || candidate.text || "Untitled"));
-    if (candidate.primaryVenue) { element.title = candidate.primaryVenue; }
-    if (libraryItem && !libraryItem.deleted && libraryItem.isRegularItem()) {
-      element.classList.add("is-in-library");
-      element.title = t("bib-in-library", "In your library — double-click to open its page");
-      const key = `${libraryItem.libraryID}:${libraryItem.key}`;
-      element.addEventListener("dblclick", () => this.showPaper(view, slot, key));
-    }
-    return element;
+    if (this.live(view) && slot.page === page && slot === view.drawer) { this.drawPage(view, slot); }
   }
 
   // ------------------------------------------------------------------ shared
@@ -1698,14 +1188,13 @@ const HOME_CSS = `
     font-weight: 600;
     margin-right: 8px;
   }
-  .${CLASS}__select, .${CLASS}__search {
+  .${CLASS}__select {
     padding: 3px 6px;
     border-radius: 4px;
     border: 1px solid var(--material-border, rgb(128 128 128 / 35%));
     background: var(--material-background, transparent);
     color: inherit;
   }
-  .${CLASS}__search { flex: 1; min-width: 0; }
   .${CLASS}__check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .${CLASS}__status { margin-left: auto; opacity: 0.7; }
   .${CLASS}__action {
@@ -1718,51 +1207,9 @@ const HOME_CSS = `
     user-select: none;
   }
   .${CLASS}__action:hover { background: rgb(128 128 128 / 22%); }
-  .${CLASS}__columns[hidden], .${CLASS}__page[hidden], .${CLASS}__surface[hidden] { display: none; }
   .${CLASS}__surface { flex: 1; min-height: 0; display: flex; }
-  .${CLASS}__modes {
-    display: inline-flex;
-    border: 1px solid rgb(128 128 128 / 35%);
-    border-radius: 5px;
-    overflow: hidden;
-    margin-right: 6px;
-  }
-  .${CLASS}__mode { padding: 2px 10px; cursor: pointer; user-select: none; }
-  .${CLASS}__mode + .${CLASS}__mode { border-left: 1px solid rgb(128 128 128 / 35%); }
-  .${CLASS}__mode:hover { background: rgb(128 128 128 / 15%); }
-  .${CLASS}__mode.is-selected { background: var(--accent-blue, #4a8fe0); color: #fff; }
-  .${CLASS}__columns {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 12px;
-  }
-  .${CLASS}__column {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    border: 1px solid var(--material-border, rgb(128 128 128 / 30%));
-    border-radius: 6px;
-    padding: 8px 4px 4px;
-  }
   .${CLASS}__heading { padding: 0 8px; font-weight: 600; }
-  .${CLASS}__hint { padding: 0 8px 6px; font-size: 0.85em; opacity: 0.65; }
-  .${CLASS}__toolbar { display: flex; align-items: center; gap: 6px; padding: 0 6px 6px; }
-  .${CLASS}__list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .${CLASS}__empty { margin: 8px; opacity: 0.7; }
-  .${CLASS}__more { display: block; margin: 8px 6px; text-align: center; }
-  .${CLASS}__row {
-    padding: 4px 6px 6px;
-    border-radius: 4px;
-    border-left: 3px solid transparent;
-    cursor: default;
-  }
-  .${CLASS}__row + .${CLASS}__row { border-top: 1px solid var(--material-border, rgb(128 128 128 / 18%)); }
-  .${CLASS}__head { display: flex; align-items: flex-start; gap: 6px; }
-  .${CLASS}__head:hover { background: var(--fill-quinary, rgb(128 128 128 / 10%)); }
-  .${CLASS}__partners { margin: 2px 0 0 20px; }
   .${CLASS}__partner-line {
     display: flex;
     align-items: baseline;
@@ -1796,33 +1243,9 @@ const HOME_CSS = `
   }
   .${CLASS}__quote { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .${CLASS}__passage-actions { flex: none; display: inline-flex; gap: 3px; }
-  .${CLASS}__row.is-selected { background: var(--fill-quarternary, rgb(128 128 128 / 22%)); }
-  .${CLASS}__row.is-linked {
-    border-left-color: var(--accent-blue, #4a8fe0);
-    background: color-mix(in srgb, var(--accent-blue, #4a8fe0) 12%, transparent);
-  }
   .${CLASS}__icon { flex: none; width: 14px; height: 14px; margin-top: 2px; }
-  .${CLASS}__text {
-    flex: 1;
-    min-width: 0;
-    line-height: 1.35;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
   .${CLASS}__credit { font-weight: 600; }
   .${CLASS}__name { opacity: 0.85; }
-  .${CLASS}__meta { flex: none; display: flex; gap: 4px; align-items: center; font-size: 0.85em; }
-  .${CLASS}__badge {
-    padding: 0 5px;
-    border-radius: 8px;
-    background: var(--fill-quarternary, rgb(128 128 128 / 20%));
-    white-space: nowrap;
-  }
-  .${CLASS}__badge--quote { background: color-mix(in srgb, var(--accent-yellow, #ffd400) 35%, transparent); }
-  .${CLASS}__time { opacity: 0.6; white-space: nowrap; }
   .${CLASS}__actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 0 20px; }
   .${CLASS}__partner-actions { flex: none; display: none; gap: 3px; }
   .${CLASS}__partner-line:hover .${CLASS}__partner-actions { display: inline-flex; }
@@ -1845,27 +1268,11 @@ const HOME_CSS = `
   .${CLASS}__note-path { opacity: .6; font-weight: normal; }
   .${CLASS}__subheading { margin: 10px 0 4px; font-weight: 600; opacity: .8; }
   .${CLASS}__open[data-target="canvas"] { border-color: color-mix(in srgb, var(--accent-purple, #a28ae5) 60%, transparent); }
-  .${CLASS}__partner-more {
-    display: inline-block;
-    margin: 2px 0 0 20px;
-    font-size: 0.85em;
-    opacity: 0.7;
-    cursor: pointer;
-  }
-  .${CLASS}__partner-more:hover { opacity: 1; text-decoration: underline; }
-  .${CLASS}__page {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
   .${CLASS}__page-header { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
   .${CLASS}__page-title { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: flex-start; font-size: 1.1em; }
   .${CLASS}__page-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .${CLASS}__page-actions { margin: 0; }
-  .${CLASS}__section, .${CLASS}__bibliography {
+  .${CLASS}__section {
     border: 1px solid var(--material-border, rgb(128 128 128 / 30%));
     border-radius: 6px;
     padding: 8px 6px 6px;
@@ -1883,12 +1290,4 @@ const HOME_CSS = `
   .${CLASS}__section.is-compact .${CLASS}__passage { display: block; line-height: 1.4; }
   .${CLASS}__section.is-compact .${CLASS}__quote { display: block; }
   .${CLASS}__section.is-compact .${CLASS}__passage-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
-  .${CLASS}__bibliography > summary { cursor: pointer; }
-  .${CLASS}__bib-list { margin: 8px 4px 4px; }
-  .${CLASS}__bib-head { display: flex; align-items: center; gap: 6px; padding: 0 4px 4px; }
-  .${CLASS}__bib-title { flex: 1; font-weight: 600; }
-  .${CLASS}__bib-row { padding: 2px 8px; border-radius: 3px; line-height: 1.35; overflow-wrap: anywhere; }
-  .${CLASS}__bib-row + .${CLASS}__bib-row { border-top: 1px solid var(--material-border, rgb(128 128 128 / 14%)); }
-  .${CLASS}__bib-row.is-in-library { border-left: 3px solid var(--accent-green, #39b54a); cursor: pointer; }
-  .${CLASS}__bib-row.is-in-library:hover { background: var(--fill-quinary, rgb(128 128 128 / 10%)); }
 `;

@@ -26,9 +26,8 @@ let home: UnizeroHome | undefined;
 
 function uniconnection(views: Views): UnizeroHome {
   home ||= new UnizeroHome({
-    cachedBibliography: (item, kind) => views.getCachedLiteratureSnapshot(item, kind),
-    fetchBibliography: (item, kind, refresh) => views.getLiteratureSnapshot(item, kind, refresh),
-    loadMoreCitations: (item) => views.loadMoreLiteratureCitations(item),
+    cachedReferences: (item) => views.getCachedLiteratureSnapshot(item, "references"),
+    fetchReferences: (item, refresh) => views.getLiteratureSnapshot(item, "references", refresh),
   });
   return home;
 }

@@ -1,7 +1,11 @@
 /**
  * Host-free model of a project canvas (docs/UNICONNECTION.md §4.3): the saved
- * document's shape and validation, which edges to draw for a focused paper, which
- * list rows to highlight, and the force layout that arranges the paper nodes.
+ * document's shape and validation, the edges to draw for the focused paper, the
+ * papers related to it (the list's Related tab), free places for new nodes, and the
+ * drawer's width bounds.
+ *
+ * The canvas is a board the user arranges: nodes stay where the user puts them, and
+ * nothing is laid out or added automatically.
  *
  * Papers are keyed by `ScopedItemKey` (`libraryID:itemKey`) in memory; the saved
  * document stores the portable library scope (`library` / `groups/<id>`) instead of
@@ -11,12 +15,20 @@
 export const PROJECT_CANVAS_SCHEMA = 1 as const;
 /** A document holding more nodes than this is refused rather than half-drawn. */
 export const MAX_CANVAS_NODES = 2000;
-/** Node radius, in canvas units, of a paper with no relation on the canvas. */
-export const NODE_RADIUS = 5;
-/** Rest length of a relation in the force layout. */
-export const LINK_DISTANCE = 110;
+/** Node radius, in canvas units. */
+export const NODE_RADIUS = 7;
+/** How far apart, in canvas units, papers placed by the add button are kept from other nodes. */
+export const PLACE_SPACING = 90;
 
 export type CanvasLibraryScope = "library" | `groups/${number}`;
+
+/**
+ * A node's colour: an index into the canvas's palette, the user's own mark (read,
+ * important…) for this canvas only. No colour: not marked, drawn hollow.
+ */
+export type CanvasColor = 1 | 2 | 3 | 4 | 5;
+
+export const CANVAS_COLORS: readonly CanvasColor[] = [1, 2, 3, 4, 5];
 
 /** One paper on the canvas; `x`, `y` is the centre of its node. */
 export interface CanvasNodeDocument {
@@ -24,6 +36,8 @@ export interface CanvasNodeDocument {
   itemKey: string;
   x: number;
   y: number;
+  /** Optional: absent in files written before colours existed, and on unmarked nodes. */
+  color?: CanvasColor;
 }
 
 export interface CanvasCamera {
@@ -60,8 +74,6 @@ export interface CanvasEdge {
   to: string;
   kind: CanvasEdgeKind;
   mutual: boolean;
-  /** Drawn emphasised: it touches the focused paper. */
-  focus: boolean;
 }
 
 export interface CanvasRelations {
@@ -71,7 +83,12 @@ export interface CanvasRelations {
   links: readonly CanvasPair[];
   /** Citing paper → library papers in its cached References. */
   bibliography: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The paper hovered or selected, whose relations are drawn emphasised. */
+  /**
+   * Cited paper → library papers whose cached References (or excerpt notes) cite it;
+   * read for the selected paper only.
+   */
+  citedBy: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The paper hovered or selected, whose relations are drawn. */
   selected?: string;
 }
 
@@ -89,6 +106,10 @@ export function isLibraryScope(value: unknown): value is CanvasLibraryScope {
   return value === "library" || (typeof value === "string" && GROUP_SCOPE.test(value));
 }
 
+export function isCanvasColor(value: unknown): value is CanvasColor {
+  return CANVAS_COLORS.includes(value as CanvasColor);
+}
+
 export function clampScale(scale: number): number {
   if (!Number.isFinite(scale)) { return 1; }
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
@@ -100,7 +121,8 @@ function finite(value: unknown, fallback = 0): number {
 
 /**
  * A saved document, or undefined when it is not one this build can read. Nodes that
- * are malformed are dropped; a paper placed twice keeps its first place.
+ * are malformed are dropped; a paper placed twice keeps its first place. A colour
+ * outside the palette reads as none.
  */
 export function parseCanvasDocument(value: unknown): ProjectCanvasDocument | undefined {
   const raw = value as Partial<ProjectCanvasDocument> | null;
@@ -118,7 +140,13 @@ export function parseCanvasDocument(value: unknown): ProjectCanvasDocument | und
     const key = `${each.library}:${each.itemKey}`;
     if (seen.has(key)) { continue; }
     seen.add(key);
-    nodes.push({ library: each.library, itemKey: each.itemKey, x: finite(each.x), y: finite(each.y) });
+    nodes.push({
+      library: each.library,
+      itemKey: each.itemKey,
+      x: finite(each.x),
+      y: finite(each.y),
+      ...(isCanvasColor(each.color) ? { color: each.color } : {}),
+    });
   }
   const camera = (raw.camera || {}) as Partial<CanvasCamera>;
   return {
@@ -149,19 +177,13 @@ function pairKey(left: string, right: string): string {
 }
 
 /** Directed relations of one kind, folded into one edge per pair of papers. */
-function addEdges(
-  out: Map<string, CanvasEdge>,
-  pairs: Iterable<CanvasPair>,
-  kind: CanvasEdgeKind,
-  keep: (pair: CanvasPair) => boolean,
-  focus: (pair: CanvasPair) => boolean,
-): void {
+function addEdges(out: Map<string, CanvasEdge>, pairs: Iterable<CanvasPair>, kind: CanvasEdgeKind, keep: (pair: CanvasPair) => boolean): void {
   for (const pair of pairs) {
     if (pair.citing === pair.cited || !keep(pair)) { continue; }
     const key = pairKey(pair.citing, pair.cited);
     const known = out.get(key);
     if (!known) {
-      out.set(key, { from: pair.citing, to: pair.cited, kind, mutual: false, focus: focus(pair) });
+      out.set(key, { from: pair.citing, to: pair.cited, kind, mutual: false });
       continue;
     }
     // A Raw / Canvas link outranks the same pair found in a bibliography.
@@ -170,58 +192,101 @@ function addEdges(
   }
 }
 
-function bibliographyPairs(bibliography: ReadonlyMap<string, ReadonlySet<string>>): CanvasPair[] {
+/** Citations from cached References, in both stores, as citing → cited pairs. */
+function bibliographyPairs(relations: Pick<CanvasRelations, "bibliography" | "citedBy">): CanvasPair[] {
   const pairs: CanvasPair[] = [];
-  for (const [citing, cited] of bibliography) {
+  for (const [citing, cited] of relations.bibliography) {
     for (const each of cited) { pairs.push({ citing, cited: each }); }
+  }
+  for (const [cited, citing] of relations.citedBy) {
+    for (const each of citing) { pairs.push({ citing: each, cited }); }
   }
   return pairs;
 }
 
 /**
- * The edges to draw between papers on the canvas.
- *
- * Every Raw / Canvas link between canvas papers is drawn. With a paper focused, the
- * edges touching it are emphasised, and its bibliography citations in either
- * direction that no link already covers are added (drawn dashed).
+ * The edges to draw: only the focused paper's, to the other papers on the canvas —
+ * solid for its Raw / Canvas links, dashed for citations in cached References that no
+ * link already covers, each pointing from the citing paper to the cited one. Nothing
+ * focused (or a focus off the canvas): no edge at all.
  */
 export function canvasEdges(relations: CanvasRelations): CanvasEdge[] {
   const { nodes, selected } = relations;
-  const onCanvas = (pair: CanvasPair) => nodes.has(pair.citing) && nodes.has(pair.cited);
-  const focused = selected && nodes.has(selected) ? selected : undefined;
-  const touches = (pair: CanvasPair) => pair.citing === focused || pair.cited === focused;
+  if (!selected || !nodes.has(selected)) { return []; }
+  const keep = (pair: CanvasPair) => nodes.has(pair.citing) && nodes.has(pair.cited)
+    && (pair.citing === selected || pair.cited === selected);
   const edges = new Map<string, CanvasEdge>();
-  addEdges(edges, relations.links, "link", onCanvas, touches);
-  if (focused) {
-    addEdges(edges, bibliographyPairs(relations.bibliography), "bibliography", (pair) => onCanvas(pair) && touches(pair), () => true);
-  }
+  addEdges(edges, relations.links, "link", keep);
+  addEdges(edges, bibliographyPairs(relations), "bibliography", keep);
   return [...edges.values()];
 }
 
-/** A spring of the force layout between two canvas papers. */
-export interface LayoutPair {
-  from: string;
-  to: string;
-  /** 1 for a Raw / Canvas link; weaker for a citation only in cached References. */
-  strength: number;
+/**
+ * How a paper relates to the focused one: `link-out` the focus's Raw / Canvas links
+ * it (`@→`), `link-in` its own Raw / Canvas links the focus (`@←`), `cites` it is in
+ * the focus's cached References (`→`), `cited-by` the focus is in its cached
+ * References (`←`).
+ */
+export type RelationMark = "link-out" | "link-in" | "cites" | "cited-by";
+
+const MARK_ORDER: readonly RelationMark[] = ["link-out", "link-in", "cites", "cited-by"];
+
+/** The Related tab's groups, in order: `@` links, References, Cited by. */
+export type RelatedGroup = "link" | "references" | "citedBy";
+
+export const RELATED_GROUPS: readonly RelatedGroup[] = ["link", "references", "citedBy"];
+
+/** Every paper related to `focus` (never itself), with its marks in a fixed order. */
+export function relatedMarks(focus: string, relations: Omit<CanvasRelations, "nodes" | "selected">): Map<string, RelationMark[]> {
+  const found = new Map<string, Set<RelationMark>>();
+  const mark = (key: string, each: RelationMark) => {
+    if (key === focus) { return; }
+    let set = found.get(key);
+    if (!set) { found.set(key, set = new Set()); }
+    set.add(each);
+  };
+  for (const pair of relations.links) {
+    if (pair.citing === focus) { mark(pair.cited, "link-out"); }
+    if (pair.cited === focus) { mark(pair.citing, "link-in"); }
+  }
+  for (const cited of relations.bibliography.get(focus) || []) { mark(cited, "cites"); }
+  for (const [citing, cited] of relations.bibliography) {
+    if (cited.has(focus)) { mark(citing, "cited-by"); }
+  }
+  for (const citing of relations.citedBy.get(focus) || []) { mark(citing, "cited-by"); }
+  return new Map([...found].map(([key, set]) => [key, MARK_ORDER.filter((each) => set.has(each))]));
 }
 
-const BIBLIOGRAPHY_PULL = 0.35;
-
-/** Every relation between canvas papers, once per pair, as the layout's springs. */
-export function layoutPairs(relations: CanvasRelations): LayoutPair[] {
-  const edges = new Map<string, CanvasEdge>();
-  const onCanvas = (pair: CanvasPair) => relations.nodes.has(pair.citing) && relations.nodes.has(pair.cited);
-  addEdges(edges, relations.links, "link", onCanvas, () => false);
-  addEdges(edges, bibliographyPairs(relations.bibliography), "bibliography", onCanvas, () => false);
-  return [...edges.values()]
-    .map((edge) => ({ from: edge.from, to: edge.to, strength: edge.kind === "link" ? 1 : BIBLIOGRAPHY_PULL }))
-    .sort((left, right) => left.from.localeCompare(right.from) || left.to.localeCompare(right.to));
+/** The one group a related paper is listed in: a link first, then References, then Cited by. */
+export function relatedGroup(marks: readonly RelationMark[]): RelatedGroup {
+  if (marks.includes("link-out") || marks.includes("link-in")) { return "link"; }
+  return marks.includes("cites") ? "references" : "citedBy";
 }
 
-/** Larger for a paper with more relations on the canvas, as in a graph view. */
-export function nodeRadius(degree: number): number {
-  return Math.min(14, NODE_RADIUS + Math.sqrt(Math.max(0, degree)) * 2);
+/** The short label a list row shows for a mark. */
+export function markLabel(mark: RelationMark): string {
+  return { "link-out": "@→", "link-in": "@←", cites: "→", "cited-by": "←" }[mark];
+}
+
+export interface RelatedList {
+  /** Related papers not on the canvas, by group, each once; keys in `marks` order. */
+  groups: Record<RelatedGroup, string[]>;
+  /** Related papers already on the canvas. */
+  present: number;
+}
+
+/** The Related tab: papers off the canvas by group, and how many related papers are on it. */
+export function relatedList(marks: ReadonlyMap<string, readonly RelationMark[]>, nodes: ReadonlySet<string>): RelatedList {
+  const groups: Record<RelatedGroup, string[]> = { link: [], references: [], citedBy: [] };
+  let present = 0;
+  for (const [key, each] of marks) {
+    if (nodes.has(key)) {
+      present += 1;
+      continue;
+    }
+    groups[relatedGroup(each)].push(key);
+  }
+  return { groups, present };
 }
 
 /** Orders of the canvas's paper list. */
@@ -306,102 +371,25 @@ function yearNumber(year?: string): number | undefined {
   return match ? Number(match[0]) : undefined;
 }
 
-/**
- * List rows to highlight for the selected paper: the papers it cites that are not
- * on the canvas yet — `link` when its Raw or Canvas links them, else `bibliography`.
- */
-export function listHighlights(relations: CanvasRelations): Map<string, CanvasEdgeKind> {
-  const { selected, nodes } = relations;
-  const out = new Map<string, CanvasEdgeKind>();
-  if (!selected) { return out; }
-  for (const pair of relations.links) {
-    if (pair.citing === selected && pair.cited !== selected && !nodes.has(pair.cited)) { out.set(pair.cited, "link"); }
-  }
-  for (const cited of relations.bibliography.get(selected) || []) {
-    if (cited !== selected && !nodes.has(cited) && !out.has(cited)) { out.set(cited, "bibliography"); }
-  }
-  return out;
-}
-
-/** Papers linked to `key` from its own Raw / Canvas, or linking to it from theirs. */
-export function linkedPapers(key: string, links: readonly CanvasPair[]): string[] {
-  const out = new Set<string>();
-  for (const pair of links) {
-    if (pair.citing === key && pair.cited !== key) { out.add(pair.cited); }
-    if (pair.cited === key && pair.citing !== key) { out.add(pair.citing); }
-  }
-  return [...out].sort();
-}
-
-/** A paper off the canvas that a canvas paper's Raw / Canvas links (either way): drawn as a ghost. */
-export interface GhostPaper {
-  key: string;
-  /** The canvas papers it is linked with, sorted; the ghost sits beside the first. */
-  anchors: string[];
-}
-
-/**
- * Ghosts for the Raw / Canvas link partners of canvas papers that are not on the
- * canvas themselves, leaving out `hidden` (removed from the canvas this session) and
- * whatever `accept` refuses. Sorted by key; at most `limit`. Ghosts are a suggestion
- * only: nothing about them is saved.
- */
-export function ghostPapers(
-  nodes: ReadonlySet<string>,
-  links: readonly CanvasPair[],
-  hidden: ReadonlySet<string>,
-  limit: number,
-  accept: (key: string) => boolean = () => true,
-): GhostPaper[] {
-  const anchors = new Map<string, Set<string>>();
-  const note = (ghost: string, anchor: string) => {
-    if (ghost === anchor || nodes.has(ghost) || hidden.has(ghost)) { return; }
-    let set = anchors.get(ghost);
-    if (!set) { anchors.set(ghost, set = new Set()); }
-    set.add(anchor);
-  };
-  for (const pair of links) {
-    if (nodes.has(pair.citing)) { note(pair.cited, pair.citing); }
-    if (nodes.has(pair.cited)) { note(pair.citing, pair.cited); }
-  }
-  const out: GhostPaper[] = [];
-  for (const key of [...anchors.keys()].sort()) {
-    if (out.length >= Math.max(0, limit)) { break; }
-    if (!accept(key)) { continue; }
-    out.push({ key, anchors: [...anchors.get(key)!].sort() });
-  }
-  return out;
-}
-
 interface Point { x: number; y: number }
 
 /**
- * Places for `count` ghosts beside `anchor`, fanned out on the side facing away from
- * `away` (usually the middle of the canvas), further rows outward when crowded.
+ * A free place for a paper near `center`: the centre itself when no node is within
+ * `spacing` of it, else the first free spot on rings growing outward. Deterministic,
+ * so the same click lands the same way.
  */
-export function ghostPlaces(anchor: Point, away: Point, count: number, distance = LINK_DISTANCE * 0.8): Point[] {
-  const dx = anchor.x - away.x, dy = anchor.y - away.y;
-  const base = Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : -Math.PI / 2;
-  const perRow = 5;
-  const step = 0.5;
-  const out: Point[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const row = Math.floor(index / perRow);
-    const inRow = Math.min(perRow, count - row * perRow);
-    const slot = index % perRow;
-    const angle = base + (slot - (inRow - 1) / 2) * step;
-    const radius = distance * (1 + row * 0.55);
-    out.push({ x: anchor.x + Math.cos(angle) * radius, y: anchor.y + Math.sin(angle) * radius });
-  }
-  return out;
+export function freePlace(center: Point, taken: readonly Point[], spacing = PLACE_SPACING): Point {
+  const free = (point: Point) => taken.every((each) => Math.hypot(each.x - point.x, each.y - point.y) >= spacing);
+  const middle = { x: Math.round(center.x), y: Math.round(center.y) };
+  if (free(middle)) { return middle; }
+  return ringPlaces(center, 1, taken, spacing)[0] || { x: middle.x + spacing, y: middle.y };
 }
 
 /**
  * Free places for `count` papers around `center`, on rings growing outward, at least
- * `spacing` from every node already placed. Deterministic, so the same drop lays out
- * the same way; the force layout settles them afterwards.
+ * `spacing` from every node already placed and from each other.
  */
-export function ringPlaces(center: Point, count: number, taken: readonly Point[], spacing = LINK_DISTANCE * 0.6): Point[] {
+export function ringPlaces(center: Point, count: number, taken: readonly Point[], spacing = PLACE_SPACING): Point[] {
   const placed: Point[] = [];
   const all = [...taken];
   const free = (point: Point) => all.every((each) => Math.hypot(each.x - point.x, each.y - point.y) >= spacing);
@@ -409,7 +397,8 @@ export function ringPlaces(center: Point, count: number, taken: readonly Point[]
     const radius = ring * spacing * 1.2;
     const slots = Math.max(6, Math.floor((2 * Math.PI * radius) / spacing));
     for (let slot = 0; slot < slots && placed.length < count; slot += 1) {
-      const angle = (2 * Math.PI * slot) / slots - Math.PI / 2 + ring * 0.37;
+      // Start to the right of the centre, where a label has the most room.
+      const angle = (2 * Math.PI * slot) / slots + ring * 0.37;
       const point = { x: Math.round(center.x + Math.cos(angle) * radius), y: Math.round(center.y + Math.sin(angle) * radius) };
       if (!free(point)) { continue; }
       placed.push(point);
@@ -434,139 +423,21 @@ export function fitCamera(nodes: readonly Point[], width: number, height: number
   };
 }
 
-// ------------------------------------------------------------------ force layout
+// ------------------------------------------------------------------ drawer
 
-export interface LayoutBody {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  /** Held in place (being dragged). */
-  pinned?: boolean;
-}
-
-export interface LayoutSpring {
-  source: number;
-  target: number;
-  strength: number;
-}
-
-export const LAYOUT_FORCES = {
-  repel: 1400,
-  /** Bodies farther apart than this do not push each other (keeps a tick near-linear). */
-  repelRange: 480,
-  center: 0.012,
-  springDistance: LINK_DISTANCE,
-  /** Share of velocity kept from one tick to the next. */
-  velocityKeep: 0.55,
-  alphaDecay: 0.03,
-  alphaMin: 0.004,
-};
+export const DRAWER_DEFAULT_WIDTH = 420;
+export const DRAWER_MIN_WIDTH = 280;
+export const DRAWER_MAX_WIDTH = 960;
+/** The canvas between the list and the drawer keeps at least this much width. */
+export const STAGE_MIN_WIDTH = 240;
 
 /**
- * A small force simulation in the manner of d3-force, as Obsidian's graph view uses:
- * bodies repel, springs pull related papers to a rest length, and a weak pull keeps
- * the whole near the origin. `alpha` cools every tick; at `alphaMin` it stops.
+ * The drawer's width within its bounds: at least DRAWER_MIN_WIDTH, at most
+ * DRAWER_MAX_WIDTH and what leaves the canvas STAGE_MIN_WIDTH of `room` (the width
+ * the canvas and the drawer share). A value that is not a number is the default.
  */
-export class ForceLayout {
-  public alpha = 0;
-  private degree: number[] = [];
-
-  public constructor(public bodies: LayoutBody[] = [], public springs: LayoutSpring[] = []) {
-    this.setSprings(springs);
-  }
-
-  public setSprings(springs: LayoutSpring[]): void {
-    this.springs = springs.filter((each) => each.source !== each.target && this.bodies[each.source] && this.bodies[each.target]);
-    this.degree = this.bodies.map(() => 0);
-    for (const spring of this.springs) {
-      this.degree[spring.source] += 1;
-      this.degree[spring.target] += 1;
-    }
-  }
-
-  public get running(): boolean {
-    return this.alpha >= LAYOUT_FORCES.alphaMin;
-  }
-
-  public reheat(alpha: number): void {
-    this.alpha = Math.min(1, Math.max(this.alpha, alpha));
-  }
-
-  /** One step; false once the layout has cooled. */
-  public tick(): boolean {
-    if (!this.running) { return false; }
-    const { bodies } = this;
-    const alpha = this.alpha;
-    const forces = LAYOUT_FORCES;
-    this.repel(alpha);
-    for (const spring of this.springs) {
-      const source = bodies[spring.source], target = bodies[spring.target];
-      let dx = target.x + target.vx - source.x - source.vx;
-      let dy = target.y + target.vy - source.y - source.vy;
-      let distance = Math.hypot(dx, dy);
-      if (!distance) { dx = 0.01; dy = 0.01; distance = Math.hypot(dx, dy); }
-      // Spread the pull over a hub's springs, so a well-cited paper is not yanked about.
-      const share = spring.strength / Math.max(1, Math.min(this.degree[spring.source], this.degree[spring.target]));
-      const pull = ((distance - forces.springDistance) / distance) * alpha * share;
-      const sourceShare = this.degree[spring.target] / Math.max(1, this.degree[spring.source] + this.degree[spring.target]);
-      target.vx -= dx * pull * (1 - sourceShare);
-      target.vy -= dy * pull * (1 - sourceShare);
-      source.vx += dx * pull * sourceShare;
-      source.vy += dy * pull * sourceShare;
-    }
-    for (const body of bodies) {
-      if (body.pinned) {
-        body.vx = 0;
-        body.vy = 0;
-        continue;
-      }
-      body.vx -= body.x * forces.center * alpha;
-      body.vy -= body.y * forces.center * alpha;
-      body.vx *= forces.velocityKeep;
-      body.vy *= forces.velocityKeep;
-      body.x += body.vx;
-      body.y += body.vy;
-    }
-    this.alpha *= 1 - forces.alphaDecay;
-    return true;
-  }
-
-  /** Pairwise repulsion within `repelRange`, bucketed on a grid of that size. */
-  private repel(alpha: number): void {
-    const { bodies } = this;
-    const range = LAYOUT_FORCES.repelRange;
-    const buckets = new Map<string, number[]>();
-    bodies.forEach((body, index) => {
-      const key = `${Math.floor(body.x / range)}:${Math.floor(body.y / range)}`;
-      const bucket = buckets.get(key);
-      if (bucket) { bucket.push(index); } else { buckets.set(key, [index]); }
-    });
-    for (let i = 0; i < bodies.length; i += 1) {
-      const body = bodies[i];
-      const cx = Math.floor(body.x / range), cy = Math.floor(body.y / range);
-      for (let ox = -1; ox <= 1; ox += 1) {
-        for (let oy = -1; oy <= 1; oy += 1) {
-          for (const j of buckets.get(`${cx + ox}:${cy + oy}`) || []) {
-            if (j <= i) { continue; }
-            const other = bodies[j];
-            let dx = other.x - body.x, dy = other.y - body.y;
-            let squared = dx * dx + dy * dy;
-            if (squared >= range * range) { continue; }
-            if (squared < 1) {
-              // Coincident bodies: a fixed nudge picks a direction to part along.
-              dx = (j - i) % 2 ? 1 : -1;
-              dy = 1;
-              squared = 2;
-            }
-            const push = (LAYOUT_FORCES.repel * alpha) / squared;
-            body.vx -= dx * push;
-            body.vy -= dy * push;
-            other.vx += dx * push;
-            other.vy += dy * push;
-          }
-        }
-      }
-    }
-  }
+export function clampDrawerWidth(width: unknown, room = Infinity): number {
+  const value = typeof width === "number" && Number.isFinite(width) ? Math.round(width) : DRAWER_DEFAULT_WIDTH;
+  const most = Math.min(DRAWER_MAX_WIDTH, Number.isFinite(room) ? room - STAGE_MIN_WIDTH : DRAWER_MAX_WIDTH);
+  return Math.max(DRAWER_MIN_WIDTH, Math.min(value, most));
 }

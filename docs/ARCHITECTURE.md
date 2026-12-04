@@ -156,8 +156,9 @@ reads the catalog back.
 `UniConnection` (`src/modules/uniConnection.ts`) is memory-only and rebuildable from
 per-item `References-Resolved-v4` cache shards, item identifiers, and child notes tagged
 `unizero:excerpts`. It serves bibliographic coupling (`coupledWith`, the Relation list in
-Uniconnection's and the Paper pane's Bibliography) and the bridge's `GET /relations`
-(`relationsOf`, plus the `excerpts` field). Uniconnection's References / Citations come
+the Paper pane's Bibliography), the bridge's `GET /relations` (`relationsOf`, plus the
+`excerpts` field), and the project canvas's dashed lines and Related list
+(`libraryReferences`, `relationsOf`). Uniconnection's References / Citations come
 from Raw / Canvas links instead (`src/modules/paperLinkIndex.ts`, see
 [Host surface](#host-surface-uniconnection)):
 
@@ -217,10 +218,11 @@ Exact add-on paths: [Stored state](../apps/zotero-addon/README.md#stored-state).
   refreshes the memory-only paper-link index (`src/zotero/paperLinkSources.ts`): every Raw /
   Canvas attachment is listed through `listLinkSources`, checked by attachment version,
   size and modification time, and only changed files are read and parsed with
-  `packages/links`. Annotation activity
-  comes from one SQL aggregate (`src/zotero/uniConnectionActivity.ts`). The paper page's
-  Bibliography reads provider caches through `views.ts` and fetches only on a click;
-  `ensureCanvasAttachment` on `+ Canvas` is the tab's only write. Citations also lists
+  `packages/links`. Its one surface is the project canvas (`src/ui/projectCanvas.ts`),
+  whose drawer shows the paper page. Provider References are fetched through `views.ts`
+  only on a Fetch References click; `ensureCanvasAttachment` on `+ Canvas` is the tab's
+  only change to Zotero items, and project canvases are the user's own files
+  (`src/projects/projectCanvasStore.ts`). Citations also lists
   the Vault notes from the plugin's snapshots (`src/zotero/vaultMentionStore.ts`, which
   reloads open tabs when one arrives) by name only; clicking one opens the note at its
   first mention through `obsidian://unizero?vault=…&vaultID=…&file=…&line=…&node=…`. A

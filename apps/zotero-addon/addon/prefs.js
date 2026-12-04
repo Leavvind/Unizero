@@ -16,6 +16,10 @@ pref("extensions.zotero.__addonRef__.saveCitations", true);
 
 pref("extensions.zotero.__addonRef__.notInLibarayOpacity", "1");
 
+// Width in px of the paper drawer beside Uniconnection's project canvas; dragging its
+// edge sets it (kept between 280 and 960, and narrower when the window is).
+pref("extensions.zotero.__addonRef__.uniconnection.drawerWidth", 420);
+
 // Semantic Scholar API key. Anonymous calls are capped near 1 rps and often 429;
 // a key raises the quota considerably.
 pref("extensions.zotero.__addonRef__.semanticScholar.apiKey", "");
