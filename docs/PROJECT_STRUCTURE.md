@@ -109,9 +109,9 @@ until executable code or a real schema needs it.
 | Change Uniconnection (tab, toolbar button, paper page in the canvas drawer) | `apps/zotero-addon/src/ui/unizeroHome.ts`, `unizeroHomeModel.ts` |
 | Change the UniZero item-pane section (Raw / Canvas buttons, forward / backward links) | `apps/zotero-addon/src/ui/paperSection.ts`, `paperSectionModel.ts` |
 | Change how Raw / Canvas links become paper relations | `apps/zotero-addon/src/modules/paperLinkIndex.ts`, `src/zotero/paperLinkSources.ts`, `src/zotero/pdfAnchors.ts` |
-| Change online `@` discovery or import by identifier | `apps/obsidian-plugin/src/suggest.ts`, `src/onlineImport.ts`, `src/importModal.ts`; `apps/zotero-addon/src/modules/paperDiscovery.ts`, `src/zotero/paperImport.ts`, `src/server/bridge.ts` (`GET /discover`, `POST /items`) |
-| Change the reader's "Link" menu and the Canvas staging area | `apps/zotero-addon/src/ui/readerLinkMenu.ts`, `linkMenuModel.ts`, `linkPickerModel.ts`, `src/modules/inTextCitations.ts`, `src/zotero/citationCandidates.ts`, `src/modules/canvasStaging.ts`, `src/zotero/highlightStaging.ts`, `canvasStagingStore.ts`, `src/server/bridge.ts` (`/canvas-staging`); `apps/obsidian-plugin/src/capture/stagingArea.ts`, `canvasStagingSync.ts` |
-| Change how Vault notes' paper links reach Uniconnection | `apps/obsidian-plugin/src/vaultMentionSync.ts`; `apps/zotero-addon/src/modules/vaultMentionIndex.ts`, `src/zotero/vaultMentionStore.ts`, `src/server/bridge.ts` (`POST /vault-mentions`) |
+| Change online `@` discovery or import by identifier | Plugin: `src/onlineImport.ts`, `src/importModal.ts`; Add-on: `src/modules/paperDiscovery.ts`, `src/zotero/paperImport.ts` |
+| Change reader **Link to…** menu and Canvas staging | Add-on: `src/ui/readerLinkMenu.ts`, `src/modules/inTextCitations.ts`, `canvasStaging.ts`, `src/zotero/citationCandidates.ts`, `highlightStaging.ts`; Plugin: `src/capture/stagingArea.ts`, `canvasStagingSync.ts` |
+| Change Vault-to-Zotero paper mention sync | Plugin: `src/vaultMentionSync.ts`; Add-on: `src/modules/vaultMentionIndex.ts`, `src/zotero/vaultMentionStore.ts` |
 | Change References / Citations data, providers, or preferences | `apps/zotero-addon/src/modules/` |
 | Change the derived relation index or maintenance | `apps/zotero-addon/src/modules/uniConnection.ts`, `uniConnectionSync.ts` |
 | Change the citation-excerpt note format or its writer | `apps/zotero-addon/src/zotero/excerptNoteFormat.ts`, `excerptNotes.ts` |

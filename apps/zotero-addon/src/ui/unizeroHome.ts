@@ -998,13 +998,29 @@ export class UnizeroHome {
 
     const reference = { libraryID: item.libraryID, itemKey: item.key };
     const sections = [
+      this.keySection(view, slot, paperLinks.index.keyPassages(reference), page.scopedKey),
       this.relationSection(view, slot, "references", paperLinks.index.references(reference), page.scopedKey),
       this.relationSection(view, slot, "citations", paperLinks.index.citations(reference), page.scopedKey,
         vaultMentions.index.citations(reference)),
     ];
-    slot.element.replaceChildren(header, ...sections);
+    slot.element.replaceChildren(header, ...sections.filter((section): section is HTMLElement => Boolean(section)));
     slot.element.scrollTop = scrollTop;
     view.canvas?.paperShown(page.scopedKey);
+  }
+
+  /**
+   * Key: the passages this paper's own Raw and Canvas link to the paper itself
+   * (docs/UNICONNECTION.md §1), open and in reading order; drawn only when there are some.
+   */
+  private keySection(view: HomeView, slot: PageSlot, passages: PaperMention[], own: string): HTMLElement | undefined {
+    if (!passages.length) { return undefined; }
+    const doc = view.win.document;
+    const section = create(doc, "div", `${CLASS}__section ${CLASS}__key`);
+    section.classList.toggle("is-compact", slot.drawer);
+    const heading = create(doc, "div", `${CLASS}__heading`, `${t("column-key", "Key")} · ${passages.length}`);
+    heading.title = t("key-hint", "Passages this paper's own Raw and Canvas link to the paper itself");
+    section.append(heading, this.mentionsElement(view, own, passages.map(homeMention)));
+    return section;
   }
 
   /** References: what this paper's notes mention. Citations: whose notes, and which Vault notes, mention it. */
@@ -1287,7 +1303,9 @@ const HOME_CSS = `
     background: color-mix(in srgb, var(--accent-blue, #4a8fe0) 14%, transparent);
   }
   /* Narrow (the canvas drawer): each passage's buttons go below its text, not beside it. */
+  .${CLASS}__key > .${CLASS}__passages { padding-left: 8px; }
   .${CLASS}__section.is-compact .${CLASS}__passages { padding-left: 16px; }
+  .${CLASS}__key.is-compact > .${CLASS}__passages { padding-left: 8px; }
   .${CLASS}__section.is-compact .${CLASS}__passage { display: block; line-height: 1.4; }
   .${CLASS}__section.is-compact .${CLASS}__quote { display: block; }
   .${CLASS}__section.is-compact .${CLASS}__passage-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }

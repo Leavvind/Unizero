@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { scanCanvasLinks, scanDocumentLinks } from "../src/documentLinks";
 import { LinkIndex, type SourceDocument } from "../src/linkIndex";
-import { noteCitations, noteReferences, paperCitations, paperReferences, pdfAnchorPage } from "../src/paperRelations";
+import { keyPassages, noteCitations, noteReferences, paperCitations, paperReferences, pdfAnchorPage } from "../src/paperRelations";
 
 const pdf = (annotation: string) => `zotero://open-pdf/library/items/XGLGZ4VJ?page=4&annotation=${annotation}`;
 const A = { libraryID: 1, itemKey: "AAAA1111" }, B = { libraryID: 1, itemKey: "BBBB2222" };
@@ -89,13 +89,27 @@ describe("paper relations", () => {
     expect(paperCitations(build(), A)).toEqual([]);
   });
 
-  it("groups non-paper sources and self links as Notes in Citations", () => {
+  it("groups non-paper sources as Notes in Citations, leaving self links to Key", () => {
     const index = build();
     const notes = noteCitations(index, B);
     expect(notes.map((group) => [group.title, group.mentions.length])).toEqual([
       ["notes/review.md", 1], ["Paper AAAA1111 · user file", 1]]);
-    expect(noteCitations(index, A).map((group) => group.mentions.map((m) => m.source.kind === "zotero" && m.source.attachmentKey)))
-      .toEqual([["CANVASA"]]);
+    expect(noteCitations(index, A)).toEqual([]);
+    index.replace(zotero(A, "USERA", "user"), paperLink("me", A));
+    expect(noteCitations(index, A).map((group) => group.title)).toEqual(["Paper AAAA1111 · user file"]);
+  });
+
+  it("lists a paper's own Raw and Canvas links to itself as Key passages, one per unit", () => {
+    const index = build();
+    index.replace(zotero(A, "RAWA", "raw"),
+      `${paperLink("me", A)} and ${paperLink("me p. 2", A, ".pdf?page=2")} [pdf](${pdf("K2")})\n\n${paperLink("B", B)}`);
+    index.replace(zotero(B, "RAWB", "raw"), paperLink("A", A));
+    const passages = keyPassages(index, A);
+    expect(passages.map((m) => [m.source.kind === "zotero" && m.source.attachmentKey, m.unit?.text])).toEqual([
+      ["CANVASA", "me again"], ["RAWA", "me and me p. 2"]]);
+    expect(passages[1].unit?.pdf).toEqual([pdf("K2")]);
+    expect(keyPassages(index, B)).toEqual([]);
+    expect(paperReferences(index, A).map((group) => group.paper)).toEqual([B]);
   });
 
   it("lists a paper's Raw and Canvas links to Vault notes as Notes in References", () => {

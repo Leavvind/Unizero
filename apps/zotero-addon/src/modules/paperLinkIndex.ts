@@ -5,15 +5,18 @@
  * Pure and memory-only: the host (src/zotero/paperLinkSources.ts) reads each file and
  * hands its scanned links here, keyed by the attachment. Nothing is written back to
  * an attachment, a note or a cache shard; dropping the index and reading the files
- * again rebuilds it. Only links that are paper-to-paper relations are kept — written
- * in paper A's Raw or Canvas and pointing at another paper B — and one evidence unit
- * (a paragraph, or one paragraph of a Canvas card) holds at most one mention of B.
+ * again rebuilds it. Two kinds of link are kept: paper-to-paper relations — written
+ * in paper A's Raw or Canvas and pointing at another paper B — and A's Key passages,
+ * its Raw or Canvas linking to A itself (§1). One evidence unit (a paragraph, or one
+ * paragraph of a Canvas card) holds at most one mention of a paper.
  */
 
 import {
   indexedLinks,
+  isPaperNotePurpose,
   isPaperToPaper,
   occurrenceSnippet,
+  samePaper,
   unitKey,
   type DocumentLink,
   type PaperNotePurpose,
@@ -63,6 +66,8 @@ interface SourceRecord {
   fingerprint?: string;
   time?: number;
   mentions: PaperMention[];
+  /** The source paper's links to itself; `citing` and `cited` are both that paper. */
+  keys: PaperMention[];
   error?: string;
 }
 
@@ -76,14 +81,25 @@ export function sourceKey(source: { libraryID: number; attachmentKey: string }):
 
 /** The paper-to-paper mentions among one document's links; render-only `nocite` links are none. */
 export function mentionsOf(source: PaperNote, links: DocumentLink[], time?: number): PaperMention[] {
+  return collect(source, links, time, "other");
+}
+
+/** The paper's Key passages in one of its own documents: its links to itself, one per unit. */
+export function keyPassagesOf(source: PaperNote, links: DocumentLink[], time?: number): PaperMention[] {
+  return collect(source, links, time, "self");
+}
+
+function collect(source: PaperNote, links: DocumentLink[], time: number | undefined, which: "self" | "other"): PaperMention[] {
   const mentions: PaperMention[] = [];
   const seen = new Set<string>();
   const citing = { libraryID: source.libraryID, itemKey: source.itemKey };
   for (const link of indexedLinks(links)) {
     const target = link.target;
-    if (target.kind !== "paper" || !isPaperToPaper({ kind: "zotero", ...citing, purpose: source.purpose }, target)) {
-      continue;
-    }
+    if (target.kind !== "paper") { continue; }
+    const wanted = which === "self"
+      ? isPaperNotePurpose(source.purpose) && samePaper(citing, target)
+      : isPaperToPaper({ kind: "zotero", ...citing, purpose: source.purpose }, target);
+    if (!wanted) { continue; }
     const cited = { libraryID: target.libraryID, itemKey: target.itemKey };
     // Two links to B in one paragraph are one mention of B.
     const unit = `${scopedKey(cited)}|${unitKey(link)}`;
@@ -112,7 +128,11 @@ export class PaperLinkIndex {
 
   /** Replace a source's mentions with those among `links`, read at `fingerprint`. */
   public put(source: PaperNote, fingerprint: string, links: DocumentLink[], time?: number): void {
-    this.records.set(sourceKey(source), { source, fingerprint, time, mentions: mentionsOf(source, links, time) });
+    this.records.set(sourceKey(source), {
+      source, fingerprint, time,
+      mentions: mentionsOf(source, links, time),
+      keys: keyPassagesOf(source, links, time),
+    });
     this.grouped = undefined;
   }
 
@@ -125,6 +145,7 @@ export class PaperLinkIndex {
     this.records.set(sourceKey(source), {
       source,
       mentions: known?.mentions || [],
+      keys: known?.keys || [],
       time: known?.time,
       error,
     });
@@ -153,7 +174,18 @@ export class PaperLinkIndex {
       .map((record) => ({ source: record.source, error: record.error! }));
   }
 
-  /** Every mention, in no particular order. */
+  /**
+   * `paper`'s Key passages: what its own Raw and Canvas link to the paper itself,
+   * Canvas before Raw, then in reading order. Never among mentions(), references() or citations().
+   */
+  public keyPassages(paper: PaperRef): PaperMention[] {
+    return [...this.records.values()]
+      .filter((record) => record.source.libraryID === paper.libraryID && record.source.itemKey === paper.itemKey)
+      .flatMap((record) => record.keys)
+      .sort(compareMentions);
+  }
+
+  /** Every paper-to-paper mention, in no particular order. */
   public mentions(): PaperMention[] {
     return [...this.records.values()].flatMap((record) => record.mentions);
   }

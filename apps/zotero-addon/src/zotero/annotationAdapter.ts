@@ -6,8 +6,7 @@
  *
  * Only highlights and underlines are supported today, and only their plain text
  * is delivered — that is ZoMiner's existing behaviour, matched first and evolved
- * later. The normalised annotation model (type/colour/tag/position + profile
- * rendering) is in docs/ROADMAP.md.
+ * later.
  */
 
 import type { AnnotateRequest, AnnotationPayloadItem } from "../runtime-client/contracts";

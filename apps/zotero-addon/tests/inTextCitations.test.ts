@@ -5,10 +5,11 @@ import {
   resolveInTextCitation,
   surnameKey,
   surnameMatches,
+  surnameSearch,
   type LibraryCandidate,
   type ReferenceCandidate,
 } from "../src/modules/inTextCitations";
-import { linkMenu, referencePage, type CitationResolution, type LinkMenuEntry } from "../src/ui/linkMenuModel";
+import { linkMenu, linkMenuTitle, referencePage, type CitationResolution, type LinkMenuEntry } from "../src/ui/linkMenuModel";
 import type { PickerPaper } from "../src/ui/linkPickerModel";
 
 const labels = (text: string) => detectCitations(text).map((citation) => citation.label);
@@ -94,6 +95,17 @@ describe("citationNames", () => {
   });
 });
 
+describe("surnameSearch", () => {
+  it("searches the end of the last surname word as written, filed under its folded key", () => {
+    expect(surnameSearch("Narasimhan Jegadeesh")).toEqual({ key: "jegadeesh", term: "Jegadeesh" });
+    expect(surnameSearch("Müller, K.")).toEqual({ key: "muller", term: "Müller" });
+    expect(surnameSearch("van Dijk")).toEqual({ key: "dijk", term: "Dijk" });
+    expect(surnameSearch("Smith-Jones")).toEqual({ key: "jones", term: "Jones" });
+    expect(surnameSearch("O’Hara")).toEqual({ key: "ohara", term: "Hara" });
+    expect(surnameSearch("  ")).toBeUndefined();
+  });
+});
+
 describe("resolveInTextCitation", () => {
   const paper = (itemKey: string, title: string, authors: string[], year: string): PickerPaper =>
     ({ libraryID: 1, itemKey, title, authors, year });
@@ -171,10 +183,8 @@ describe("linkMenu", () => {
   const [cl, hr, bt] = detectCitations("Cohen and Lou (2012), Hotchkiss and Ronen (2002), Bali et al. (2021)");
   const kinds = (entries: LinkMenuEntry[]) => entries.map((entry) => entry.kind);
 
-  it("offers the paper itself first, and waits for the read-ahead", () => {
-    const entries = linkMenu(self, undefined);
-    expect(entries[0]).toEqual({ kind: "key", label: "Link to this paper (Key)", paper: self });
-    expect(kinds(entries)).toEqual(["key", "note", "search"]);
+  it("never offers the paper itself, and says when the citations could not be read", () => {
+    expect(kinds(linkMenu(self, undefined))).toEqual(["note", "search"]);
   });
 
   it("lists library papers, Link all, pages to open, then Search", () => {
@@ -183,31 +193,35 @@ describe("linkMenu", () => {
       { citation: hr, inLibrary: [], outside: { title: "The informational efficiency of the corporate bond market", url: "https://doi.org/10.1093/rfs/15.4.1325" } },
       { citation: bt, inLibrary: [bali] },
     ];
-    const entries = linkMenu(self, resolutions, 2);
-    expect(kinds(entries)).toEqual(["key", "paper", "paper", "all", "open", "search"]);
+    const entries = linkMenu(self, resolutions);
+    expect(kinds(entries)).toEqual(["paper", "paper", "all", "open", "search"]);
     expect(entries.map((entry) => entry.label)).toEqual([
-      "Link 2 highlights to this paper (Key)",
-      "Link 2 highlights to Cohen & Lou (2012) — Complicated firms",
-      "Link 2 highlights to Bali et al. (2021) — Long-term reversals in the corporate bond market",
-      "Link 2 highlights to all 2 cited papers",
+      "Cohen & Lou (2012) — Complicated firms",
+      "Bali et al. (2021) — Long-term reversals in the corporate bond market",
+      "All 2 cited papers",
       "Open Hotchkiss & Ronen (2002) ↗ (not in library)",
-      "Link 2 highlights to another paper…",
+      "Another paper…",
     ]);
-    expect(entries[3]).toMatchObject({ papers: [cohen, bali] });
+    expect(entries[2]).toMatchObject({ papers: [cohen, bali] });
+  });
+
+  it("names the menu entry after how many highlights it links", () => {
+    expect(linkMenuTitle()).toBe("Link to…");
+    expect(linkMenuTitle(2)).toBe("Link 2 Highlights to…");
   });
 
   it("leaves out citations it could not place", () => {
-    expect(kinds(linkMenu(self, [{ citation: hr, inLibrary: [] }]))).toEqual(["key", "search"]);
-    expect(kinds(linkMenu(self, [{ citation: hr, inLibrary: [], outside: { title: "x" } }]))).toEqual(["key", "search"]);
+    expect(kinds(linkMenu(self, [{ citation: hr, inLibrary: [] }]))).toEqual(["search"]);
+    expect(kinds(linkMenu(self, [{ citation: hr, inLibrary: [], outside: { title: "x" } }]))).toEqual(["search"]);
   });
 
   it("lists every candidate of an ambiguous citation without Link all, and never the paper itself", () => {
     const other = paper("COHEN002", "Economic links and predictable returns", ["Lauren Cohen", "Dong Lou"], "2012");
     const entries = linkMenu(self, [{ citation: cl, inLibrary: [cohen, other, self] }]);
-    expect(kinds(entries)).toEqual(["key", "paper", "paper", "search"]);
+    expect(kinds(entries)).toEqual(["paper", "paper", "search"]);
     expect(entries.filter((entry) => entry.kind === "paper").map((entry) => entry.label)).toEqual([
-      "Link to Cohen & Lou (2012) — Complicated firms",
-      "Link to Cohen & Lou (2012) — Economic links and predictable returns",
+      "Cohen & Lou (2012) — Complicated firms",
+      "Cohen & Lou (2012) — Economic links and predictable returns",
     ]);
   });
 });

@@ -183,6 +183,7 @@ function mergeExcerpts(
 export class UniConnection {
   private indexes = new Map<number, LibraryIndex>();
   private builds = new Map<number, Build>();
+  private changeListeners = new Set<(libraryID: number) => void>();
 
   public constructor(
     private readonly cache: CacheReader = localStorage,
@@ -294,6 +295,7 @@ export class UniConnection {
     buildIfMissing = true,
     known?: KnownRecord,
   ): Promise<boolean> {
+    this.changed(item.libraryID);
     if (buildIfMissing) { await this.indexFor(item.libraryID); }
     const targets = this.liveIndexes(item.libraryID);
     if (!targets.length) { return false; }
@@ -352,8 +354,29 @@ export class UniConnection {
   public retract(scopedKey: ScopedItemKey): void {
     const libraryID = libraryIDFromScopedKey(scopedKey);
     if (libraryID === undefined) { return; }
+    this.changed(libraryID);
     this.touch(libraryID, scopedKey);
     for (const index of this.liveIndexes(libraryID)) { this.retractFrom(index, scopedKey); }
+  }
+
+  /**
+   * Hear of every item or References change this graph is told of, through ingestItem
+   * or retract, whether or not the library's index is built. For caches derived from
+   * the same sources (src/zotero/citationCandidates.ts). Returns the unsubscribe.
+   */
+  public onChange(listener: (libraryID: number) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => { this.changeListeners.delete(listener); };
+  }
+
+  private changed(libraryID: number): void {
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener(libraryID);
+      } catch (error) {
+        ztoolkit.log("[uniConnection] change listener failed", error);
+      }
+    }
   }
 
   /**
@@ -366,6 +389,7 @@ export class UniConnection {
     for (const index of candidates) {
       const scopedKey = index.itemIDs.get(itemID);
       if (!scopedKey) { continue; }
+      this.changed(index.libraryID);
       this.touch(index.libraryID, scopedKey);
       for (const live of this.liveIndexes(index.libraryID)) { this.retractFrom(live, scopedKey); }
       return index.libraryID;

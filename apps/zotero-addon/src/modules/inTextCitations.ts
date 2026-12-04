@@ -207,3 +207,18 @@ export function surnameKey(surnameOrAuthor: string): string {
   const words = normalizeName(comma > 0 ? surnameOrAuthor.slice(0, comma) : surnameOrAuthor).split(" ");
   return words[words.length - 1] || "";
 }
+
+/**
+ * What to search a library's creator last names for (`contains`) to find works filed
+ * under `surnameKey(surnameOrAuthor)`: the end of that last surname word as written,
+ * so Zotero's own accent folding applies. Undefined when the name has no letters.
+ */
+export function surnameSearch(surnameOrAuthor: string): { key: string; term: string } | undefined {
+  const key = surnameKey(surnameOrAuthor);
+  if (!key) { return undefined; }
+  const comma = surnameOrAuthor.indexOf(",");
+  const surname = comma > 0 ? surnameOrAuthor.slice(0, comma) : surnameOrAuthor;
+  // Apostrophes split too: `O’Hara` may be stored as `O'Hara`, and `Hara` finds both.
+  const words = surname.split(/[\s\-‐–'’]+/).map((word) => word.replace(/[^\p{L}]/gu, "")).filter(Boolean);
+  return { key, term: words[words.length - 1] || key };
+}
