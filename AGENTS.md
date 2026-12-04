@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Operational guidance for coding agents and contributors. It describes the repository as
-it is; planned work lives in `docs/ROADMAP.md` and is not a work order.
+it is.
 
 UniZero connects **Zotero** (canonical bibliographic store, providers, cache, conversion)
 and **Obsidian** (active note-taking front end).
@@ -134,7 +134,7 @@ No root command; verify only the components you changed.
   from `tests/conftest.py`, never the real runtime home).
 
 Tests cover only host-free logic. Always say in your reply when a required manual check
-could not be run; do not add routine manual checks to `docs/ROADMAP.md`:
+could not be run:
 
 | Component | Manual check required for |
 | --- | --- |
@@ -153,5 +153,4 @@ changes: verify that added or changed paths, links, and headings resolve.
 - Keep generated files and runtime state out of the repository.
 - Code, contracts, and current-state docs are in English; design notes may use the
   requester's language (`docs/README.md` records which). One language per document.
-- When planned work lands, remove it from `docs/ROADMAP.md` and fix any current-state
-  document it invalidates.
+- When work lands, fix any current-state document it invalidates.

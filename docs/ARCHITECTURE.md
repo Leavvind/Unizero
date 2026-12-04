@@ -228,4 +228,3 @@ Exact add-on paths: [Stored state](../apps/zotero-addon/README.md#stored-state).
   ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)).
 
 UI behavior and design constraints: [UNICONNECTION.md §4](UNICONNECTION.md#4-界面与宿主边界).
-Unfinished work: [ROADMAP.md](ROADMAP.md).

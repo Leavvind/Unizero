@@ -5,7 +5,7 @@ UniZero 横跨 Zotero（权威书目与附件存储）和 Obsidian（日常阅�
 1. **手写文档链接层（§1–§4）**：用户在 Vault 笔记、论文 Raw Markdown 或论文 Canvas 中显式写入 `unizero://` 链接。Obsidian 插件与 Zotero add-on 共用 `@unizero/links` 解析文档，派生出双向链接面板、论文摘抄（Key）以及跨论文的阅读关联。
 2. **书目缓存反向索引层（§5–§6）**：Zotero add-on 从在线数据源缓存的 `References` 分片与历史 `unizero:excerpts` 子笔记中，在内存里构建库内反向引用与文献耦合（Relation），用于在尚未撰写笔记时发现潜在相关文献。
 
-围绕这两套基础机制，§7 与 §8 说明两类跨端建链与捕获流程（Obsidian `@` 在线搜索入库、Zotero 阅读器高亮关联并暂存到 Canvas），§9 汇总跨进程边界与宿主内部接口兼容备忘。用户侧用法见 [Obsidian 插件说明](../apps/obsidian-plugin/README.md) 与 [Zotero add-on 说明](../apps/zotero-addon/README.md)，跨进程契约见 [ARCHITECTURE.md](ARCHITECTURE.md)，待推进计划见 [ROADMAP.md](ROADMAP.md)。
+围绕这两套基础机制，§7 与 §8 说明两类跨端建链与捕获流程（Obsidian `@` 在线搜索入库、Zotero 阅读器高亮关联并暂存到 Canvas），§9 汇总跨进程边界与宿主内部接口兼容备忘。用户侧用法见 [Obsidian 插件说明](../apps/obsidian-plugin/README.md) 与 [Zotero add-on 说明](../apps/zotero-addon/README.md)，跨进程契约见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 代码落点
 

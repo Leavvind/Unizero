@@ -16,8 +16,7 @@ The **active product surface** for day-to-day reading and writing:
 - a paper pane with metadata, Key passages, References, Citations, and provider Bibliography;
 - jumps to converted Markdown (Raw), per-paper Canvas, or PDF, plus Raw/Canvas management and highlight capture.
 
-Editing existing Zotero bibliographic metadata from Obsidian is not supported — see
-[Roadmap](docs/ROADMAP.md).
+Editing existing Zotero bibliographic metadata from Obsidian is not supported.
 
 ### Zotero add-on (`apps/zotero-addon`)
 
@@ -49,7 +48,7 @@ apps/mcp-server/         MCP server: papers, Raw text, tables, references for ag
 services/paper-runtime/  Python service for PDF/EPUB and Markdown processing
 packages/contracts/      Shared HTTP v1 schemas and example payloads
 packages/links/          Shared UniZero link grammar and Markdown/Canvas link scanning
-docs/                    Architecture, code map, design constraints, and roadmap
+docs/                    Architecture, code map, and design constraints
 ```
 
 Start with [docs/README.md](docs/README.md) for the documentation map and
