@@ -40,14 +40,14 @@ export type Anchor =
 // --- Pure layout and merge rules ---------------------------------------------
 
 /** A height that fits `text` wrapped in a Card of `width`, within sane bounds. */
-export function estimateCardHeight(text: string, width: number = CARD_WIDTH): number {
+export function estimateCardHeight(text: string, width: number = CARD_WIDTH, maxHeight: number = MAX_CARD_HEIGHT): number {
   const unitsPerLine = Math.max(10, Math.floor((width - HORIZONTAL_PADDING) / CHARACTER_WIDTH));
   let lines = 0;
   for (const line of text.split("\n")) {
     lines += Math.max(1, Math.ceil(displayUnits(line) / unitsPerLine));
   }
   const height = lines * LINE_HEIGHT + VERTICAL_PADDING;
-  return Math.min(MAX_CARD_HEIGHT, Math.max(MIN_CARD_HEIGHT, height));
+  return Math.min(maxHeight, Math.max(MIN_CARD_HEIGHT, height));
 }
 
 function displayUnits(text: string): number {

@@ -110,6 +110,7 @@ until executable code or a real schema needs it.
 | Change the UniZero item-pane section (Raw / Canvas buttons, forward / backward links) | `apps/zotero-addon/src/ui/paperSection.ts`, `paperSectionModel.ts` |
 | Change how Raw / Canvas links become paper relations | `apps/zotero-addon/src/modules/paperLinkIndex.ts`, `src/zotero/paperLinkSources.ts`, `src/zotero/pdfAnchors.ts` |
 | Change online `@` discovery or import by identifier | `apps/obsidian-plugin/src/suggest.ts`, `src/onlineImport.ts`, `src/importModal.ts`; `apps/zotero-addon/src/modules/paperDiscovery.ts`, `src/zotero/paperImport.ts`, `src/server/bridge.ts` (`GET /discover`, `POST /items`) |
+| Change "Link to paper…" in the reader and the Canvas staging area | `apps/zotero-addon/src/ui/readerLinkMenu.ts`, `linkPickerModel.ts`, `src/modules/canvasStaging.ts`, `src/zotero/highlightStaging.ts`, `canvasStagingStore.ts`, `src/server/bridge.ts` (`/canvas-staging`); `apps/obsidian-plugin/src/capture/stagingArea.ts`, `canvasStagingSync.ts` |
 | Change how Vault notes' paper links reach Uniconnection | `apps/obsidian-plugin/src/vaultMentionSync.ts`; `apps/zotero-addon/src/modules/vaultMentionIndex.ts`, `src/zotero/vaultMentionStore.ts`, `src/server/bridge.ts` (`POST /vault-mentions`) |
 | Change References / Citations data, providers, or preferences | `apps/zotero-addon/src/modules/` |
 | Change the derived relation index or maintenance | `apps/zotero-addon/src/modules/uniConnection.ts`, `uniConnectionSync.ts` |

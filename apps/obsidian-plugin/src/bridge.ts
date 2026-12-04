@@ -233,6 +233,46 @@ export interface VaultMentionSnapshot {
   mentions: VaultMentionEntry[];
 }
 
+/** A paper as a staged highlight names it, with what a Card label needs. */
+export interface BridgeStagedPaper {
+  libraryID: number;
+  itemKey: string;
+  title: string;
+  authors: string[];
+  year?: string;
+}
+
+/**
+ * One highlight of paper `source` (X) that the user linked to paper `target` (A) in
+ * Zotero's reader, waiting to be written into Card A of X's Canvas.
+ */
+export interface BridgeStagedHighlight {
+  /** Stable per source, target, and annotation; confirmed through `ackCanvasStaging`. */
+  id: string;
+  createdAt: number;
+  source: BridgeStagedPaper;
+  target: BridgeStagedPaper;
+  annotation: {
+    key: string;
+    attachmentKey: string;
+    text: string;
+    comment?: string;
+    /** Position in the PDF (pageIndex + 1). */
+    page?: number;
+    /** The printed page label Zotero shows. */
+    pageLabel?: string;
+    /** `zotero://open-pdf/…?page=N&annotation=KEY`. */
+    link: string;
+  };
+}
+
+export interface BridgeCanvasStaging {
+  /** Oldest first, at most the requested number. */
+  requests: BridgeStagedHighlight[];
+  /** All requests still waiting, including those not returned. */
+  pending: number;
+}
+
 export interface BridgeCollectionItems {
   scope: {
     libraryID: number;
@@ -430,6 +470,19 @@ export class UnizeroBridge {
    */
   vaultMentions(snapshot: VaultMentionSnapshot): Promise<{ vaultID: string; mentions: number }> {
     return this.request("POST", "vault-mentions", {}, snapshot);
+  }
+
+  /**
+   * Highlights staged in Zotero's reader for papers' Canvases (`canvas-staging`
+   * capability). Reading them changes nothing; each stays until it is confirmed.
+   */
+  canvasStaging(limit?: number): Promise<BridgeCanvasStaging> {
+    return this.get<BridgeCanvasStaging>("canvas-staging", { limit: limit === undefined ? undefined : String(limit) });
+  }
+
+  /** Confirm staged highlights once they are in their Canvas; Zotero then forgets them. */
+  ackCanvasStaging(ids: string[]): Promise<{ removed: number; pending: number }> {
+    return this.request("POST", "canvas-staging/ack", {}, { ids });
   }
 
   /**

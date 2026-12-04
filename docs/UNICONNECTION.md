@@ -7,7 +7,7 @@
 1. **笔记链接关系**（§1–§4）：论文 Raw / Canvas 中的 `unizero://` 链接 → 论文间提及。
 2. **书目反向索引**（§5–§6）：provider References 分片与 `unizero:excerpts` 子笔记 → 库内反向引用与文献耦合。
 
-§7 为 `@` 在线搜索与入库。链接语法见 [UNIZERO_LINKS_DESIGN.md](UNIZERO_LINKS_DESIGN.md)，架构见 [ARCHITECTURE.md](ARCHITECTURE.md)，未完成项见 [ROADMAP.md](ROADMAP.md)。
+§7 为 `@` 在线搜索与入库，§8 为阅读器中把高亮关联到论文、暂存进 Canvas。链接语法见 [UNIZERO_LINKS_DESIGN.md](UNIZERO_LINKS_DESIGN.md)，架构见 [ARCHITECTURE.md](ARCHITECTURE.md)，未完成项见 [ROADMAP.md](ROADMAP.md)。
 
 ## 代码落点
 
@@ -20,6 +20,7 @@
 | 书目反向索引（§5） | add-on `src/modules/uniConnection.ts` |
 | 引用摘句（§6） | add-on `src/zotero/excerptNote*.ts` |
 | `@` 在线搜索与入库（§7） | add-on `src/modules/paperDiscovery.ts`、`src/zotero/paperImport.ts`；插件 `src/onlineImport.ts` |
+| 高亮暂存到 Canvas（§8） | add-on `src/ui/readerLinkMenu.ts`、`linkPickerModel.ts`，`src/modules/canvasStaging.ts`，`src/zotero/highlightStaging.ts`、`canvasStagingStore.ts`；插件 `src/capture/stagingArea.ts`、`canvasStagingSync.ts` |
 
 ## 1. 链接角色模型
 
@@ -39,7 +40,7 @@
 - **Zotero 侧链接索引**在打开、切回、刷新标签页时重扫（Obsidian 改文件时 Zotero 收不到通知）；未变文件不重读，读失败保留上次结果并计数，可删除重建。
 - **Obsidian 侧索引**需开启 **Index Zotero documents**；未开启显示“未索引”而非 `0`。
 - **Vault 提及由插件推送**（`POST /vault-mentions`），因为 Zotero 读不到 Vault：按 `vaultID` 整份替换，空快照即删除；超限或格式错误整份拒绝，被拒快照内容不变前不重发。存储是派生缓存，不碰 Zotero 条目；路径只作标签，回 Obsidian 用 `file=` 并由插件核对 Vault。
-- **写入只在 Obsidian**：两边同时写同一 Canvas 会互相覆盖。Zotero 侧写操作只有 `+ Canvas` 与 **Convert**；项目画布只写自己的文件。
+- **写入只在 Obsidian**：两边同时写同一 Canvas 会互相覆盖。Zotero 侧写操作只有 `+ Canvas` 与 **Convert**；项目画布只写自己的文件；阅读器里的 **Link to paper…** 只排队，由插件写入（§8）。
 
 ## 4. 界面与宿主边界
 
@@ -107,7 +108,20 @@ Zotero 已无摘句界面，写入代码暂无调用方；已有摘句不迁移�
 - **`POST /items`** 只接受标识与目标位置，元数据由 add-on 重新解析；无法解析不建占位条目；查重命中返回现有条目（仅凭标题命中时，年份须一致且任一标识不得冲突）；目标库不可写时不回退到个人库。
 - **Obsidian `@`** 本地结果优先，只有选中 **Search online** 才请求；入库须确认，取消不插入。
 
-## 8. 全局不变量
+## 8. 高亮暂存到 Canvas
+
+阅读论文 X 时，把一条高亮与论文 A 有意识地关联：阅读器中右键高亮 → `Uniconnection: Link to paper…` → 选 A，高亮落进 X 自己 Canvas 准备区里的 Card A。它与 "Add to the map" 捕获和普通 `@` 共存。
+
+- **Zotero 只排队，插件写入**：Zotero 不写 Canvas（§3）。菜单动作在 add-on 数据目录的 `canvas-staging.json` 里排一条请求（X 与 A 的 `libraryID` + `itemKey`、注释 key、高亮文本、评论、页码、`zotero://open-pdf/…?page=N&annotation=K`）；插件定时 `GET /canvas-staging` 取走，写好卡片后才 `POST /canvas-staging/ack` 确认。不用剪贴板（覆盖用户内容），也不用 `obsidian://`（抢焦点）。
+- **请求不是派生态**：它记录的是用户的选择，在 Obsidian 写入之前别处没有副本，所以持久化，Obsidian 未运行或 Zotero 重启都不丢，只由插件的确认删除。同一 X、A、注释再次暂存只替换原请求；超过 1000 条时拒绝新的，而不丢旧的。
+- **选择器只读本地**：第一项是 X 本身（This paper (Key)），其次是 X 缓存 References 中的库内论文（§5.2 `libraryReferences`），再是 X 所在文库的搜索；不请求数据源。X 还没有 Canvas 时，这个显式动作走 `+ Canvas` 创建空 Canvas。阅读器菜单接口不支持子菜单，入口是一条平铺菜单项。
+- **目标是 X 自己的 Canvas**：插件经 `/artifacts` 找 X 的 `unizero:canvas`，不是最后活动的 Canvas。已在标签页打开时经 Canvas 运行时写入（撤销历史与保存归 Obsidian）；未打开时直接改文件并保留其他字段，读写之间文件被改或被打开、或 Canvas 正在载入，都留到下一轮；均不抢焦点。文件不在本机时请求继续等待。
+- **Card A 按链接身份认**：第一行恰好是一条指向 A 的计入链接（A 的任何文件都算 A，`nocite` 不算）的文本卡片，按 `packages/links` 解析出的 `libraryID` + `itemKey` 判断，绝不按标题或文字。有多张时优先准备区 Group 内的那张，否则取阅读顺序第一张；拖出 Group 后仍追加到它那里。卡片 PDF 链接中已有同一注释 key 时跳过，请求照样确认。
+- **Card A 是一条带全部 PDF 锚点的 X→A 提及**：`packages/links` 中卡片内每个段落各是一个单元（§2），所以高亮写在 Card A 链接所在段落的末尾，每条另起一行而不空行（`“text” [p. N](zotero://open-pdf/…)`，评论在下一行）；评论的空行去掉，会开启新块的行首字符加反斜杠转义。链接段落接不上（用户在其后接了列表等）时，高亮作为新段落写到卡片末尾，该条不计入提及。高亮本身不带 `@` 链接。
+- **准备区 Group**：含论文卡片最多的 Group（含 Card X 者优先，再是标签为 "Linked papers" 者）；没有则用标签为 "Linked papers" 的 Group；再没有则在画布内容右侧新建。成员只看位置（卡片完整落在 Group 内），与 Obsidian 相同。
+- **布局只增不减**：Group 内卡片纵向排列，Card X（Key）插在最上面，其余新卡片接在最下面。卡片变高或插入时，同一容器内其下方、横向重叠的节点下移到不再重叠（Group 连同内容一起移），Group 随之拉高，拉高后再推开它下方的节点，以免按位置"吞进"外面的卡片。卡片与 Group 不缩小，不重排用户已有的位置。
+
+## 9. 全局不变量
 
 - 渲染、索引、打开面板不写 frontmatter，不触发数据源请求、运行时启动或转换。
 - 只接管严格解析通过的 `unizero://`，不引入第二套语法。

@@ -44,6 +44,7 @@ import { scanDocumentLinks, retargetInlineLink, type DocumentLink } from "./docu
 import { confirm } from "./choiceModal";
 import { UnizeroBridge, BRIDGE_API, type BridgePaper } from "./bridge";
 import { CanvasCapture, isCaptureMode } from "./capture/canvasCapture";
+import { CanvasStagingSync } from "./capture/canvasStagingSync";
 import {
   citationText,
   type PaperRef,
@@ -71,6 +72,8 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
   capture!: CanvasCapture;
   identity!: VaultIdentity;
   private vaultMentionSync?: VaultMentionSync;
+  /** Writes highlights staged in Zotero's reader into their papers' Canvases. */
+  private canvasStaging?: CanvasStagingSync;
   externalIndex?: ExternalIndex;
   currentDocument?: TFile;
   currentExternal?: SourceDocument;
@@ -114,6 +117,8 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
         subscribe: (listener) => this.vaultIndex.links.subscribe(listener),
       });
       this.vaultMentionSync.start();
+      this.canvasStaging = new CanvasStagingSync(this);
+      this.canvasStaging.start();
       this.registerEvent(this.app.vault.on("create", (file) => {
         if (file instanceof TFile && isIndexedNote(file)) {
           void this.vaultIndex.indexFile(file);
@@ -247,6 +252,13 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
       else { new Notice("Place the cursor inside a UniZero Markdown link first."); }
     } });
     this.addCommand({
+      id: "canvas-staging-now",
+      name: "Take highlights linked in Zotero now",
+      callback: () => {
+        if (this.canvasStaging) { void this.canvasStaging.pollNow(); } else { new Notice("UniZero is still starting."); }
+      },
+    });
+    this.addCommand({
       id: "test-connection",
       name: "Test the Zotero connection",
       callback: () => { void this.testConnection(); },
@@ -258,6 +270,7 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
     // teardown; the store's listeners belong to elements that go with them.
     this.stopped = true;
     this.vaultMentionSync?.stop();
+    this.canvasStaging?.stop();
     window.clearInterval(this.externalTimer);
     for (const timer of this.externalEdits.values()) { window.clearTimeout(timer); }
     this.externalEdits.clear();
