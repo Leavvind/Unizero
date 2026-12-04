@@ -77,4 +77,5 @@
 - **Vault 笔记推送到 Zotero**：`POST /vault-mentions` 与 Zotero Uniconnection 中的 Vault 笔记、经 `obsidian://unizero?…&file=` 回到 Obsidian 的行与 Canvas 卡片定位，尚未完整复验。11-27 用 `path=` 时 Obsidian 报 “Vault not found”（`path` 被 Obsidian 当作绝对路径选 Vault），已改为 `file=`，需配合新版 add-on 与插件复验。
 - **UniZero Outgoing links**：面板从未在宿主中运行。需确认：随笔记切换刷新；论文标题加载；原生未解析链接点击后按 Obsidian 行为打开；Unlinked mentions 的 `Link` 写入正确位置并为目标分配 UID。
 - **`@` 在线搜索与入库**：从未在宿主中运行。需确认：选中 **Search online** 后经 `editorSuggest.trigger` 原位换成 “Searching online…” 再换成结果（依赖 Obsidian 内部接口，同 `openSuggestions`）；Esc 后结果不再弹出；确认框的目标下拉；入库后链接插入原位；Raw / Canvas 中首选 “With … (its collections)”。
+- **高亮暂存到 Canvas**（[UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)）：从未在宿主中运行。需确认：阅读器高亮右键出现 `Uniconnection: Link to paper…`（多选时带数量），卸载 add-on 后消失；选择器的 Key、References、搜索与键盘操作；无 Canvas 的论文先建空 Canvas；对着运行中的 Zotero，`GET /canvas-staging` / `POST /canvas-staging/ack` 与 Zotero 重启后队列仍在；Canvas 在标签页打开时经运行时写入（含正在编辑卡片时、可撤销、会保存），未打开或在后台未载入的标签页时改文件且不抢焦点；Card A 首行链接、Key 卡片置顶、卡片变长推开下方卡片与 Group 拉高的实际效果。
 - **`nocite` 渲染**：阅读视图与 Canvas 卡片中的灰色虚线框依赖 Obsidian 把链接 title 输出为 `title` 或 `aria-label`，未在宿主中确认；Live Preview 由插件自行标记。`-@` 补全（含 `[](-@…)` 与继续到标题/块）也未在宿主中运行。

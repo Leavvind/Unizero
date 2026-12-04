@@ -23,6 +23,9 @@
  *   touches no Zotero item. `POST /items` is the one import: it adds a paper by
  *   DOI, arXiv ID, or S2 ID (metadata resolved here, never taken from the body), or
  *   returns the item already holding it; it never edits or removes an item.
+ *   `POST /canvas-staging/ack` removes highlights the plugin has written into a
+ *   Canvas from the add-on's own staging queue (`GET /canvas-staging` lists them);
+ *   it touches no Zotero item either.
  *   Nothing is erased, and none accepts bibliographic edits, Paper-catalog writes,
  *   or file contents from the editor.
  * - **No unrequested provider traffic.** Relations answer from cache. A cache miss
@@ -70,6 +73,8 @@ import type Views from "../modules/views";
 import { uniConnection } from "../modules/uniConnection";
 import { parseVaultSnapshot, VaultSnapshotError } from "../modules/vaultMentionIndex";
 import { vaultMentions } from "../zotero/vaultMentionStore";
+import { canvasStaging } from "../zotero/canvasStagingStore";
+import { parseAckBody, StagingError } from "../modules/canvasStaging";
 import { resolveLibraryMembership } from "../modules/literatureRelations";
 import {
   candidateBaseInfo,
@@ -120,6 +125,8 @@ const RESTORE_RAW = `${ROOT}/restore-raw`;
 const VAULT_MENTIONS = `${ROOT}/vault-mentions`;
 const DISCOVER = `${ROOT}/discover`;
 const ITEMS = `${ROOT}/items`;
+const CANVAS_STAGING = `${ROOT}/canvas-staging`;
+const CANVAS_STAGING_ACK = `${ROOT}/canvas-staging/ack`;
 
 
 interface BridgeTemplate {
@@ -330,6 +337,7 @@ async function handlePing(): Promise<BridgeResponse> {
       "vault-mentions",
       "discover",
       "import",
+      "canvas-staging",
     ],
     ready: Boolean(activeViews()),
   });
@@ -696,6 +704,34 @@ async function handleItems(_query: RequestQuery, body: unknown): Promise<BridgeR
   }
 }
 
+/**
+ * Highlights staged in the reader for a paper's Canvas (docs/UNICONNECTION.md §8),
+ * oldest first, for the Obsidian plugin to write. Listing them changes nothing:
+ * a request stays until `POST /canvas-staging/ack` confirms it.
+ */
+async function handleCanvasStaging(query: RequestQuery): Promise<BridgeResponse> {
+  const limit = Number(query.limit);
+  return json(200, await canvasStaging.list(Number.isInteger(limit) ? limit : undefined));
+}
+
+/**
+ * Forget staged highlights the plugin has written into their Canvas (JSON body
+ * `{ ids }`). Only the add-on's own queue changes; unknown ids are ignored, so a
+ * repeated confirmation is harmless.
+ */
+async function handleCanvasStagingAck(_query: RequestQuery, body: unknown): Promise<BridgeResponse> {
+  let ids;
+  try {
+    ids = parseAckBody(typeof body === "string" ? JSON.parse(body) : body);
+  } catch (error) {
+    if (error instanceof StagingError || error instanceof SyntaxError) {
+      return failure(400, error.message);
+    }
+    throw error;
+  }
+  return json(200, await canvasStaging.ack(ids));
+}
+
 /** Prefer the frontmost main window; fall back to any open one. */
 function resolveMainWindow(): Window | null {
   try {
@@ -766,6 +802,8 @@ const endpoints: Record<string, () => void> = {
   [VAULT_MENTIONS]: endpointFor("vault-mentions", handleVaultMentions, ["POST"]),
   [DISCOVER]: endpointFor("discover", handleDiscover),
   [ITEMS]: endpointFor("items", handleItems, ["POST"]),
+  [CANVAS_STAGING]: endpointFor("canvas-staging", handleCanvasStaging),
+  [CANVAS_STAGING_ACK]: endpointFor("canvas-staging-ack", handleCanvasStagingAck, ["POST"]),
 };
 
 let registered = false;

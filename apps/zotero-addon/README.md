@@ -17,6 +17,14 @@ used by Obsidian and the MCP server, and the client for the local paper runtime.
 | Runtime client | `src/runtime-client/` | `/api/v1` client and launcher for `services/paper-runtime` |
 | UI | `src/ui/`, `addon/` | Panel, menus, item-pane section, Uniconnection tab ([UNICONNECTION.md](../../docs/UNICONNECTION.md)) |
 
+**Link a highlight to a paper.** In the PDF reader, right-click a highlight (or several)
+and choose **Uniconnection: Link to paper…**. The picker lists **This paper (Key)**, the
+library papers in this paper's cached References, and a search of its library; it never
+contacts a provider. The highlight is queued for the paper's Canvas, which is created
+empty if missing; the Obsidian plugin writes it into the chosen paper's Card in the
+Canvas's **Linked papers** Group the next time it runs
+([UNICONNECTION.md §8](../../docs/UNICONNECTION.md#8-高亮暂存到-canvas)).
+
 Document conversion and annotation injection need `services/paper-runtime`; everything
 else runs inside Zotero alone. File placement and how external dialogs
 (`addon/chrome/content/`) are wired:
@@ -33,6 +41,7 @@ and [Zotero constraints](../../AGENTS.md#zotero-constraints).
 | Extracted PDF bibliography | Owned `ZoMiner References` JSON attachment (`unizero:references`) |
 | Citation excerpts | Child note of the citing paper tagged `unizero:excerpts` |
 | Vault notes' paper links (from the Obsidian plugin) | `<Zotero data dir>/unizero/vault-mentions.json` (derived; deleting it waits for the next push) |
+| Highlights linked to a paper, waiting for Obsidian | `<Zotero data dir>/unizero/canvas-staging.json` (not derived: removed only when the plugin confirms it wrote them) |
 | Preferences | Zotero preference branch, defaults in `addon/prefs.js` |
 
 The derived relation index is memory-only. Empty Citations responses are cached for 24h

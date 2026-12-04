@@ -136,6 +136,19 @@ pre-0.11.0 are plain text.
 
   Both capture modes only react to annotations copied while Obsidian is in the background,
   so copying or cutting an excerpt inside Obsidian to move it never re-inserts it.
+- **Highlights linked in Zotero:** **Uniconnection: Link to paper…** on a highlight in
+  Zotero's reader queues it; the plugin asks Zotero every few seconds (backing off while
+  Zotero is closed; **Take highlights linked in Zotero now** asks at once) and writes it
+  into the source paper's own Canvas — through the open Canvas when it is in a tab,
+  otherwise into the file, without taking focus. Each linked paper has one Card whose
+  first line is its `@` link; the highlight is added as `“text” [p. N](zotero://open-pdf/…)`
+  with its comment on the next line, on its own line in that link's paragraph, so the Card
+  is one mention of that paper carrying every highlight's PDF link. A highlight already in
+  the Card is skipped. New Cards go into the **Linked papers** Group (the paper's own Key
+  Card first); a Card dragged out of the Group keeps receiving its highlights. Growing
+  Cards push the Cards below them down and the Group grows. Zotero forgets a highlight
+  only after it is written
+  ([UNICONNECTION.md §8](../../docs/UNICONNECTION.md#8-高亮暂存到-canvas)).
 - **Merge Cards:** select two or more text Cards and choose **Merge Cards** in the Canvas
   selection menu or run **Canvas: Merge selected Cards**. Texts join in reading order (top
   to bottom, then left to right) into the topmost Card, which keeps its position and color;

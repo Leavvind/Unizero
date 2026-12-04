@@ -17,6 +17,8 @@ import {
 import { closePanel, closePanelForOwner, openPanel } from "../ui/panel";
 import { PaperSection } from "../ui/paperSection";
 import { UnizeroHome } from "../ui/unizeroHome";
+import { registerReaderLinkMenu, unregisterReaderLinkMenu } from "../ui/readerLinkMenu";
+import { canvasStaging } from "../zotero/canvasStagingStore";
 import { paperLinks } from "../zotero/paperLinkSources";
 import { vaultMentions } from "../zotero/vaultMentionStore";
 import { FeatureRegistry, type FeatureModule } from "./featureRegistry";
@@ -58,6 +60,8 @@ const relations: FeatureModule = {
     section ||= new PaperSection({ openPaper: (mainWindow, item) => tab.openPaper(mainWindow, item) });
     section.register(win);
     registerUniConnectionMenu(win, (mainWindow, item) => tab.openPaper(mainWindow, item));
+    // The reader's annotation menu is process-wide; registering again is a no-op.
+    registerReaderLinkMenu();
     tab.register(win);
   },
   onWindowUnload(win) {
@@ -67,6 +71,8 @@ const relations: FeatureModule = {
   },
   onShutdown() {
     uniConnectionSync.unregister();
+    unregisterReaderLinkMenu();
+    canvasStaging.shutdown();
     section?.shutdown();
     section = undefined;
     home?.shutdown();
