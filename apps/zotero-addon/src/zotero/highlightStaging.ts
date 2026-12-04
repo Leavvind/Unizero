@@ -78,15 +78,17 @@ function stagedHighlight(source: StagedPaper, target: StagedPaper, annotation: Z
 export class StagingRefused extends Error {}
 
 /**
- * Stage `annotations` of `source` (X) for the Card of `target` (A) in X's Canvas,
- * creating X's empty Canvas first when it has none. Returns whether it was created.
+ * Stage `annotations` of `source` (X) for each `target`'s Card in X's Canvas,
+ * creating X's empty Canvas first when it has none. All requests are queued
+ * together (all or none); returns whether X's Canvas was created.
  */
 export async function stageHighlights(
   source: Zotero.Item,
-  target: Zotero.Item,
+  targets: readonly Zotero.Item[],
   annotations: readonly Zotero.Item[],
 ): Promise<{ canvasCreated: boolean; staged: number }> {
   if (!annotations.length) { throw new StagingRefused("No highlight with text to quote."); }
+  if (!targets.length) { return { canvasCreated: false, staged: 0 }; }
   let canvasCreated = false;
   try {
     canvasCreated = (await ensureCanvasAttachment(source)).created;
@@ -97,7 +99,14 @@ export async function stageHighlights(
     throw error;
   }
   const now = Date.now();
-  const from = stagedPaper(source), to = stagedPaper(target);
-  await canvasStaging.add(annotations.map((annotation) => stagedHighlight(from, to, annotation, now)));
+  const from = stagedPaper(source);
+  const requests: StagedHighlight[] = [];
+  for (const target of targets) {
+    const to = stagedPaper(target);
+    for (const annotation of annotations) {
+      requests.push(stagedHighlight(from, to, annotation, now));
+    }
+  }
+  await canvasStaging.add(requests);
   return { canvasCreated, staged: annotations.length };
 }

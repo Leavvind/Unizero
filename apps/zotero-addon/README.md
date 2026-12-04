@@ -18,9 +18,11 @@ used by Obsidian and the MCP server, and the client for the local paper runtime.
 | UI | `src/ui/`, `addon/` | Panel, menus, item-pane section, Uniconnection tab ([UNICONNECTION.md](../../docs/UNICONNECTION.md)) |
 
 **Link a highlight to a paper.** In the PDF reader, right-click a highlight (or several)
-and choose **Uniconnection: Link to paper…**. The picker lists **This paper (Key)**, the
-library papers in this paper's cached References, and a search of its library; it never
-contacts a provider. The highlight is queued for the paper's Canvas, which is created
+and pick a **Link to …** entry: **this paper (Key)**, then the library papers that the
+highlight's own author–year citations name (`Cohen and Lou (2012)`, `(Bali et al.,
+2021)`), with **all N cited papers** when there are several; a cited paper that is only in
+the cached References gets **Open … ↗** for its page instead. **Link to another paper…**
+opens a picker with the library papers in the cached References and a search of the library. It never contacts a provider. The highlight is queued for the paper's Canvas, which is created
 empty if missing; the Obsidian plugin writes it into the chosen paper's Card in the
 Canvas's **Linked papers** Group the next time it runs
 ([UNICONNECTION.md §8](../../docs/UNICONNECTION.md#8-高亮暂存到-canvas)).

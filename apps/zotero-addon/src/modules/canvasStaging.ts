@@ -1,7 +1,7 @@
 /**
  * Highlights staged for a paper's Canvas (docs/UNICONNECTION.md §8).
  *
- * In the reader, `Uniconnection: Link to paper…` on a highlight of paper X names a
+ * In the reader, `Link` on a highlight of paper X names a
  * paper A. Zotero must not write X's Canvas itself (§3: Obsidian may have it open, and
  * two writers overwrite each other), so the choice is kept here as a request until
  * the Obsidian plugin takes it through `GET /canvas-staging`, writes the highlight

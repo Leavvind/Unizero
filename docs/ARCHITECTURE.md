@@ -250,10 +250,13 @@ recheck the files) and never reaches a provider or the runtime. Its only writes 
 section; the UniConnection full window stays retired
 ([UNICONNECTION.md §4.1](UNICONNECTION.md#41-zotero-uniconnection-标签页)).
 
-The reader's annotation context menu gains **Uniconnection: Link to paper…**
-(`src/ui/readerLinkMenu.ts`, `Zotero.Reader.registerEventListener("createAnnotationContextMenu")`,
-registered once under the add-on's ID and removed on shutdown). Its picker reads only
-the paper, its cached References and a library search; choosing a paper queues the
+The reader's annotation context menu gains **Link** entries
+(`src/ui/readerLinkMenu.ts`, `Zotero.Reader.registerEventListener("createAnnotationContextMenu")`
+plus `"renderToolbar"` to read ahead, both registered once under the add-on's ID and
+removed on shutdown). It offers the paper itself, the library papers the highlight's
+author–year citations name (`src/modules/inTextCitations.ts`,
+`src/zotero/citationCandidates.ts`), and a picker; it reads only the paper's cached
+References and the library. Choosing a paper queues the
 highlights in `canvas-staging.json` (creating the paper's empty Canvas through
 `ensureCanvasAttachment` when it has none) for the plugin to write
 ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)).

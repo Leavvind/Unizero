@@ -136,7 +136,7 @@ pre-0.11.0 are plain text.
 
   Both capture modes only react to annotations copied while Obsidian is in the background,
   so copying or cutting an excerpt inside Obsidian to move it never re-inserts it.
-- **Highlights linked in Zotero:** **Uniconnection: Link to paper…** on a highlight in
+- **Highlights linked in Zotero:** **Link to …** on a highlight in
   Zotero's reader queues it; the plugin asks Zotero every few seconds (backing off while
   Zotero is closed; **Take highlights linked in Zotero now** asks at once) and writes it
   into the source paper's own Canvas — through the open Canvas when it is in a tab,

@@ -1,5 +1,5 @@
 /**
- * Rows of the reader's `Uniconnection: Link to paper…` picker (docs/UNICONNECTION.md §8):
+ * Rows of the picker behind the reader's `Link to another paper…` (docs/UNICONNECTION.md §8):
  * the paper itself first (its Key Card), then the library papers in its cached
  * References, then a search of its library. Pure, so the order and filtering are
  * testable without Zotero.

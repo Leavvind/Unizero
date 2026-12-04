@@ -1,13 +1,14 @@
 /**
- * `Uniconnection: Link to paper…` in the reader's annotation context menu
- * (docs/UNICONNECTION.md §8): pick a paper A for the selected highlights of paper X,
- * and they are staged for Card A of X's Canvas, which the Obsidian plugin writes.
+ * `Link` entries in the reader's annotation context menu (docs/UNICONNECTION.md §8),
+ * offering the paper itself (its Key Card) and the papers the highlight's
+ * own author–year citations name, so the selected highlights of paper X are staged
+ * for those Cards of X's Canvas, which the Obsidian plugin writes. Citations naming
+ * a Reference outside the library open its page; `Link to another paper…` opens a picker.
  *
- * The reader's menu API takes flat entries only (no submenus), so the entry names
- * its section. The listener is process-wide: it is registered once, under the
- * add-on's plugin ID so Zotero also drops it if the add-on goes away uncleanly, and
- * removed on shutdown. The picker reads only local state — the paper, the library
- * papers in its cached References, and a search of its library — never a provider.
+ * The listeners are process-wide: registered once, under the add-on's plugin ID so
+ * Zotero also drops them if the add-on goes away uncleanly, and removed on shutdown.
+ * Everything read is local — the paper's cached References and the library — never
+ * a provider.
  */
 
 import { config } from "../../package.json";
@@ -19,7 +20,14 @@ import {
   stageHighlights,
   StagingRefused,
 } from "../zotero/highlightStaging";
+import {
+  clearCitationCandidates,
+  prepareCitationCandidates,
+  resolveCitations,
+  stale,
+} from "../zotero/citationCandidates";
 import { libraryHit, searchLibrary } from "../zotero/librarySearch";
+import { linkMenu } from "./linkMenuModel";
 import {
   moveSelection,
   paperCredit,
@@ -32,29 +40,49 @@ import {
 import { showError, showSuccess } from "./progress";
 
 type MenuEvent = _ZoteroTypes.Reader.EventParams<"createAnnotationContextMenu">;
+type ToolbarEvent = _ZoteroTypes.Reader.EventParams<"renderToolbar">;
+
+/**
+ * One entry of the annotation context menu. The reader draws that menu itself, in
+ * HTML, and has no submenus, so the `Link` entries sit in one group of it.
+ */
+interface ReaderMenuItem {
+  label: string;
+  disabled?: boolean;
+  persistent?: boolean;
+  onCommand?: () => void;
+}
 
 const SEARCH_LIMIT = 20;
 const SEARCH_DELAY = 200;
 
-let listener: ((event: MenuEvent) => void) | undefined;
+let menuListener: ((event: MenuEvent) => void) | undefined;
+let toolbarListener: ((event: ToolbarEvent) => void) | undefined;
 
 export function registerReaderLinkMenu(): void {
-  if (listener) { return; }
+  if (menuListener) { return; }
   const reader = Zotero.Reader as unknown as Partial<_ZoteroTypes.Reader>;
   if (typeof reader.registerEventListener !== "function") { return; }
-  listener = (event) => addMenuEntry(event);
-  reader.registerEventListener("createAnnotationContextMenu", listener, config.addonID);
+  menuListener = (event) => addMenuEntry(event);
+  // A reader's toolbar is drawn as it opens: read ahead what its `Link` menu needs.
+  toolbarListener = ({ reader: instance }) => { prepareFor(readerAttachment(instance)); };
+  reader.registerEventListener("createAnnotationContextMenu", menuListener, config.addonID);
+  reader.registerEventListener("renderToolbar", toolbarListener, config.addonID);
 }
 
 export function unregisterReaderLinkMenu(): void {
-  if (!listener) { return; }
   const reader = Zotero.Reader as unknown as Partial<_ZoteroTypes.Reader>;
-  try {
-    reader.unregisterEventListener?.("createAnnotationContextMenu", listener);
-  } catch (error) {
-    ztoolkit.log("[reader-link] could not remove the annotation menu entry", error);
+  for (const [type, handler] of [["createAnnotationContextMenu", menuListener], ["renderToolbar", toolbarListener]] as const) {
+    if (!handler) { continue; }
+    try {
+      reader.unregisterEventListener?.(type, handler as never);
+    } catch (error) {
+      ztoolkit.log(`[reader-link] could not remove the ${type} listener`, error);
+    }
   }
-  listener = undefined;
+  menuListener = undefined;
+  toolbarListener = undefined;
+  clearCitationCandidates();
 }
 
 function readerAttachment(reader: MenuEvent["reader"]): Zotero.Item | undefined {
@@ -64,48 +92,95 @@ function readerAttachment(reader: MenuEvent["reader"]): Zotero.Item | undefined 
   return item || undefined;
 }
 
+function prepareFor(attachment: Zotero.Item | undefined): void {
+  const paper = paperOfAttachment(attachment);
+  if (!paper) { return; }
+  prepareCitationCandidates(paper).catch((error) => ztoolkit.log("[reader-link] reading citation candidates", error));
+}
+
 function addMenuEntry({ reader, params, append }: MenuEvent): void {
   try {
     const attachment = readerAttachment(reader);
     const source = paperOfAttachment(attachment);
     if (!attachment || !source) { return; }
     const keys = [...(params.ids || [])];
-    const count = quotableAnnotations(attachment, keys).length;
-    if (!count) { return; }
-    append({
-      label: count > 1 ? `Uniconnection: Link ${count} highlights to paper…` : "Uniconnection: Link to paper…",
-      onCommand: () => { void linkToPaper(attachment, source, keys); },
+    const annotations = quotableAnnotations(attachment, keys);
+    if (!annotations.length) { return; }
+    const resolutions = resolveCitations(source, annotations.map((annotation) => String(annotation.annotationText || "")).join("\n"));
+    if (!resolutions || stale(source)) { prepareFor(attachment); }
+    const thisPaper = pickerPaper(source);
+    const host = (reader as { _window?: Window })._window || Zotero.getMainWindow();
+    // Act in a later task of the main window, after the menu has closed: opening the
+    // picker straight from the menu's command crashed Zotero 11 (a native null
+    // dereference) until the command was deferred.
+    const later = (run: () => void) => () => { host?.setTimeout(run, 0); };
+    const items = linkMenu(thisPaper, resolutions, annotations.length).map((entry): ReaderMenuItem => {
+      switch (entry.kind) {
+        case "key":
+        case "paper":
+          return { label: entry.label, onCommand: later(() => { void linkTo(attachment, source, keys, [entry.paper]); }) };
+        case "all":
+          return { label: entry.label, onCommand: later(() => { void linkTo(attachment, source, keys, entry.papers); }) };
+        case "open":
+          return { label: entry.label, onCommand: later(() => { Zotero.launchURL(entry.url); }) };
+        case "search":
+          return { label: entry.label, onCommand: later(() => { void searchAndLink(attachment, source, keys); }) };
+        case "note":
+          // The reader drops disabled entries unless they are persistent.
+          return { label: entry.label, disabled: true, persistent: true };
+      }
     });
+    // One call is one group of the reader's menu, between separators.
+    (append as unknown as (...entries: ReaderMenuItem[]) => void)(...items);
   } catch (error) {
     // A failure here must not take the reader's own menu down with it.
     ztoolkit.log("[reader-link] annotation menu", error);
   }
 }
 
-async function linkToPaper(attachment: Zotero.Item, source: Zotero.Item, keys: string[]): Promise<void> {
+async function searchAndLink(attachment: Zotero.Item, source: Zotero.Item, keys: string[]): Promise<void> {
   try {
     const picked = await pickPaper(source);
-    if (!picked) { return; }
-    const target = Zotero.Items.getByLibraryAndKey(picked.libraryID, picked.itemKey) as Zotero.Item | false;
-    if (!target || target.deleted || !target.isRegularItem()) {
-      showError("That paper is no longer in the library.");
-      return;
-    }
-    // Read again: the highlights may have changed while the picker was open.
+    if (picked) { await linkTo(attachment, source, keys, [picked]); }
+  } catch (error) {
+    reportFailure(error);
+  }
+}
+
+/** Stage the highlights for each target's Card in the source paper's Canvas. */
+async function linkTo(attachment: Zotero.Item, source: Zotero.Item, keys: string[], targets: PickerPaper[]): Promise<void> {
+  try {
+    // Read again: the highlights may have changed since the menu opened.
     const annotations = quotableAnnotations(attachment, keys);
-    const { canvasCreated, staged } = await stageHighlights(source, target, annotations);
-    const card = target.id === source.id ? "its Key Card" : `the Card of ${paperCredit(picked)}`;
-    showSuccess(`${staged === 1 ? "Highlight" : `${staged} highlights`} staged for ${card} in this paper's Canvas`
+    const items: Zotero.Item[] = [];
+    const cards: string[] = [];
+    for (const picked of targets) {
+      const target = Zotero.Items.getByLibraryAndKey(picked.libraryID, picked.itemKey) as Zotero.Item | false;
+      if (!target || target.deleted || !target.isRegularItem()) {
+        showError(`${paperCredit(picked)} is no longer in the library.`);
+        continue;
+      }
+      items.push(target);
+      cards.push(target.id === source.id ? "its Key Card" : `the Card of ${paperCredit(picked)}`);
+    }
+    if (!items.length) { return; }
+    const { canvasCreated, staged } = await stageHighlights(source, items, annotations);
+    const where = cards.length > 2 ? `${cards.length} Cards` : cards.join(" and ");
+    showSuccess(`${staged === 1 ? "Highlight" : `${staged} highlights`} staged for ${where} in this paper's Canvas`
       + `${canvasCreated ? " (Canvas created)" : ""}; Obsidian adds ${staged === 1 ? "it" : "them"} while the UniZero plugin runs.`);
   } catch (error) {
-    if (error instanceof StagingRefused || error instanceof StagingError) {
-      showError(error.message);
-      return;
-    }
-    ztoolkit.log("[reader-link] staging failed", error);
-    Zotero.logError(error as Error);
-    showError(`Could not stage the highlight: ${(error as Error)?.message || error}`);
+    reportFailure(error);
   }
+}
+
+function reportFailure(error: unknown): void {
+  if (error instanceof StagingRefused || error instanceof StagingError) {
+    showError(error.message);
+    return;
+  }
+  ztoolkit.log("[reader-link] staging failed", error);
+  Zotero.logError(error as Error);
+  showError(`Could not stage the highlight: ${(error as Error)?.message || error}`);
 }
 
 function pickerPaper(item: Zotero.Item): PickerPaper {
@@ -275,6 +350,6 @@ function pickPaper(source: Zotero.Item): Promise<PickerPaper | undefined> {
     searchGeneration += 1;
   };
 
-  dialog.open("Uniconnection: Link to paper", { width: 560, height: 500, centerscreen: true, resizable: true });
+  dialog.open("Link to paper", { width: 560, height: 500, centerscreen: true, resizable: true });
   return (dialogData.unloadLock.promise as Promise<void>).then(() => chosen);
 }

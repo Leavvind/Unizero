@@ -1269,7 +1269,8 @@ const HOME_CSS = `
   .${CLASS}__subheading { margin: 10px 0 4px; font-weight: 600; opacity: .8; }
   .${CLASS}__open[data-target="canvas"] { border-color: color-mix(in srgb, var(--accent-purple, #a28ae5) 60%, transparent); }
   .${CLASS}__page-header { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-  .${CLASS}__page-title { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: flex-start; font-size: 1.1em; }
+  /* A real basis, so a narrow drawer wraps the actions below the title instead of squeezing the title to a sliver. */
+  .${CLASS}__page-title { flex: 1 1 240px; min-width: 0; display: flex; gap: 6px; align-items: flex-start; font-size: 1.1em; }
   .${CLASS}__page-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .${CLASS}__page-actions { margin: 0; }
   .${CLASS}__section {

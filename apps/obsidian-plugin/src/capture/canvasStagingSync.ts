@@ -1,5 +1,5 @@
 /**
- * Takes the highlights staged in Zotero's reader (`Uniconnection: Link to paper…`)
+ * Takes the highlights staged in Zotero's reader (`Link`)
  * from the bridge and writes them into their papers' Canvases
  * (docs/UNICONNECTION.md §8). Zotero cannot write a Canvas that Obsidian may have
  * open, so it keeps each request until this confirms it.
