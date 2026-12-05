@@ -1,7 +1,4 @@
-/**
- * Read-only quick search over one library's regular items, for the sidebar's
- * unified search box. Matches Zotero's own "Title, Creator, Year" mode.
- */
+/** A library item as the row UniZero's panes list it. Read-only. */
 
 export interface LibraryHit {
   libraryID: number;
@@ -35,21 +32,4 @@ export function libraryHit(item: Zotero.Item): LibraryHit {
     year: field(item, "date").match(/\d{4}/)?.[0],
     type: Zotero.ItemTypes.getName(item.itemTypeID),
   };
-}
-
-export async function searchLibrary(
-  libraryID: number,
-  query: string,
-  limit = 8,
-): Promise<LibraryHit[]> {
-  const text = query.trim();
-  if (!text) { return []; }
-  const search = new Zotero.Search({ libraryID });
-  search.addCondition("quicksearch-titleCreatorYear", "contains", text);
-  const ids = await search.search();
-  const items = await Zotero.Items.getAsync(ids.slice(0, limit * 4)) as Zotero.Item[];
-  return items
-    .filter((item) => item.isRegularItem() && !item.deleted)
-    .slice(0, limit)
-    .map(libraryHit);
 }

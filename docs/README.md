@@ -13,7 +13,7 @@ Two kinds of document live here, and they are read differently.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Current state | A change affects ownership, layering, or dependency direction |
 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | Current state | You need to know where code belongs |
 | [LEGACY_SUPPORT.md](LEGACY_SUPPORT.md) | Current state | You are about to remove or bypass a compatibility reader |
-| [UNICONNECTION.md](UNICONNECTION.md) | Design (Chinese) | A task touches UniZero links, Vault UIDs, document-link indexing, Obsidian panes, paper relations from Raw / Canvas links (`packages/links`, Zotero Uniconnection tab), the derived reverse-reference index, citation excerpts, online `@` search/import, or reader highlight staging |
+| [UNICONNECTION.md](UNICONNECTION.md) | Design (Chinese) | A task touches UniZero links, Vault UIDs, document-link indexing, Obsidian panes, paper relations from Raw / Canvas links (`packages/links`, Zotero Uniconnection tab), the derived reverse-reference index, citation excerpts, or `@`'s web rows for papers outside the library |
 
 Component behaviour and commands are documented next to the code:
 

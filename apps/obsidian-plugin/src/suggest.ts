@@ -6,9 +6,11 @@
  * into its attachment, heading or block in `targetSuggest`, as `[[` does. `-@`
  * inserts the same link with the render-only title `"nocite"`, which no index counts.
  *
- * A "Search online" row asks Zotero's providers once, only when chosen
- * (`GET /discover`); a found paper outside the library is added through
- * `POST /items` after the user confirms, then linked like any other paper.
+ * Papers outside the library are not added from here. In a Zotero Raw or Canvas,
+ * the paper's cached References that the query names and the library lacks are
+ * listed, each opening its page in the browser (answered from cache: no provider is
+ * asked); a last row searches Google Scholar. The user saves the paper from that
+ * page, e.g. with the Zotero Connector, and `@` then finds it in the library.
  *
  * `EditorSuggest` is public Obsidian API and works in every Markdown editor.
  */
@@ -24,9 +26,9 @@ import {
   type TFile,
 } from "obsidian";
 import { citationPrefixAt, citationText, linkDestinationAt } from "./citation";
-import { BridgeError, type BridgeDiscoveredPaper, type BridgeSuggestion, type ImportDestination } from "./bridge";
-import { confirmImport, type SuggestedDestination } from "./importModal";
-import { defaultDestination, destinationOptions, discoveredMeta, onlineRowLabel, type DestinationOption } from "./onlineImport";
+import type { BridgeRelatedPaper, BridgeSuggestion } from "./bridge";
+import type { PaperRef } from "./citation";
+import { matchReferences, referenceMeta, referencePage, scholarSearchURL } from "./referenceRows";
 import { isIndexedNote } from "./vaultIndex";
 import type UnizeroPlugin from "./main";
 import type { NoteIdentity } from "./vaultIdentity";
@@ -99,35 +101,20 @@ export function renderSuggestion(suggestion: BridgeSuggestion, element: HTMLElem
 /** Vault notes a plain `@` lists after the papers. */
 const MIXED_NOTE_LIMIT = 5;
 
-/** Results asked of `GET /discover` at once. */
-const ONLINE_LIMIT = 10;
-
 type Suggestion = { kind: "switch"; to: "vault" | "zotero"; query: string }
   | { kind: "paper"; paper: BridgeSuggestion } | { kind: "note"; note: NoteIdentity }
-  /** Starts one online search for the query; only choosing it reaches the providers. */
-  | { kind: "online"; query: string }
-  /** `target` is where the search found import destinations, reused when this row is picked. */
-  | { kind: "found"; paper: BridgeDiscoveredPaper; target?: ImportTarget }
-  /** A line that only informs: searching, no results, or why the search failed. */
-  | { kind: "status"; text: string };
+  /** A Reference of the current paper outside the library; choosing it opens its page. */
+  | { kind: "reference"; paper: BridgeRelatedPaper }
+  /** Opens a Google Scholar search for the query. */
+  | { kind: "web"; query: string };
 /** Rows that act on a key press rather than taking `#`, `^`, Tab or Shift-Enter. */
-const PLAIN_ROWS = new Set<Suggestion["kind"]>(["switch", "online", "status"]);
+const PLAIN_ROWS = new Set<Suggestion["kind"]>(["switch", "reference", "web"]);
 
-/** Where `@` online import files a paper, and the library whose membership results show. */
-interface ImportTarget {
-  libraryID?: number;
-  destinations: DestinationOption[];
-  initial?: ImportDestination;
-  suggested?: SuggestedDestination;
-}
+/** References listed under the library hits. */
+const REFERENCE_LIMIT = 5;
+/** How long one paper's References are reused while typing, before Zotero is asked again. */
+const REFERENCES_TTL_MS = 60_000;
 
-function onlineFailure(error: unknown, query: string): string {
-  if (error instanceof BridgeError && error.status === 404) {
-    return "This Zotero add-on cannot search online; update UniZero in Zotero.";
-  }
-  if (error instanceof BridgeError && error.status === 0) { return "Zotero is not reachable."; }
-  return `Online search for “${query}” failed: ${(error as Error)?.message || error}`;
-}
 /** How far a selection goes: finish the link, or stay inside it for what comes next. */
 type Continue = "none" | "target" | "heading" | "block";
 
@@ -138,9 +125,8 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
   private readonly library: LibrarySearch;
   /** The query whose results the popup shows, which lags behind fast typing. */
   private shownQuery?: string;
-  /** Online results for one `@` span and query; any edit of the query drops them. */
-  private online?: { editor: Editor; line: number; ch: number; query: string; rows: Suggestion[] };
-  private onlineGeneration = 0;
+  /** The last paper whose References were read, reused for `REFERENCES_TTL_MS`. */
+  private references?: { key: string; at: number; items: Promise<BridgeRelatedPaper[]> };
   constructor(app: App, private readonly plugin: UnizeroPlugin) {
     super(app); this.library = new LibrarySearch(plugin);
     this.setInstructions([{ command: "↵", purpose: "select" }, { command: "tab", purpose: "choose" }, { command: "#", purpose: "heading" }, { command: "^", purpose: "block" }]);
@@ -161,54 +147,59 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
     return prefix ? { start: { line: cursor.line, ch: prefix.start }, end: cursor, query: prefix.query } : null;
   }
   async getSuggestions(context: EditorSuggestContext): Promise<Suggestion[]> {
-    const online = this.onlineRows(context);
-    if (online) { this.shownQuery = context.query; return online; }
     const jump = jumpAt(context.query);
     if (jump) {
       // A key the scope could not see: an IME wrote `#` or `^` into the query instead.
       const selected = this.popupOpen && this.shownQuery === jump.query ? this.list.getSelectedValue() : null;
-      const hit = await (selected && !PLAIN_ROWS.has(selected.kind) ? selected : this.hits(jump.query).then((hits) => hits[0]));
+      const hit = await (selected && !PLAIN_ROWS.has(selected.kind) ? selected : this.hits(jump.query, context.file).then((hits) => hits[0]));
       // The `await` also leaves the editor update that called this, so editing is safe.
       if (hit && this.context === context) { void this.pick(hit, jump.next, context); }
       return [];
     }
-    const hits = await this.hits(context.query);
+    const hits = await this.hits(context.query, context.file);
     this.shownQuery = context.query;
     return hits;
-  }
-  /** The online rows for this exact span and query, or none; a changed query clears them. */
-  private onlineRows(context: EditorSuggestContext): Suggestion[] | undefined {
-    const online = this.online;
-    if (!online) { return; }
-    if (online.editor === context.editor && online.line === context.start.line && online.ch === context.start.ch
-      && online.query === context.query) { return online.rows; }
-    this.online = undefined;
-    this.onlineGeneration += 1;
-    return;
   }
   private get list(): Chooser { return (this as unknown as { suggestions: Chooser }).suggestions; }
   /** Named apart from `isOpen`: the base constructor assigns that, so an accessor there would throw. */
   private get popupOpen(): boolean { return (this as unknown as { isOpen: boolean }).isOpen; }
-  private async hits(text: string): Promise<Suggestion[]> {
+  private async hits(text: string, file: TFile | null): Promise<Suggestion[]> {
     const source = /^(vault|zotero)(?:\s|$)/i.exec(text)?.[1].toLowerCase();
     const query = text.replace(/^(?:vault|zotero)\s*/i, "");
     const swap: Suggestion = { kind: "switch", to: source === "vault" ? "zotero" : "vault", query };
     const notes = (limit?: number) => this.plugin.identity.search(query, limit).map((note): Suggestion => ({ kind: "note", note }));
     // Last, so that a key always acts on the best hit rather than on this row.
     if (source === "vault") { return [...notes(), swap]; }
-    const papers = (await this.library.search(query)).map((paper): Suggestion => ({ kind: "paper", paper }));
+    const [found, cited] = await Promise.all([this.library.search(query), this.citedHere(file)]);
+    const papers = found.map((paper): Suggestion => ({ kind: "paper", paper }));
+    const references = matchReferences(query, cited, REFERENCE_LIMIT).map((paper): Suggestion => ({ kind: "reference", paper }));
+    const web: Suggestion[] = query.trim().length >= 2 ? [{ kind: "web", query: query.trim() }] : [];
     // A plain `@` also lists the best Vault matches after the papers; `@zotero` does not.
-    const online: Suggestion[] = query.trim().length >= 2 ? [{ kind: "online", query: query.trim() }] : [];
-    return [...papers, ...(source || !query ? [] : notes(MIXED_NOTE_LIMIT)), ...online, swap];
+    return [...papers, ...references, ...(source || !query ? [] : notes(MIXED_NOTE_LIMIT)), ...web, swap];
+  }
+  /**
+   * The cached References of the paper whose Raw or Canvas `file` is, or none. Read
+   * from Zotero's cache only: a paper whose References were never loaded lists none.
+   */
+  private citedHere(file: TFile | null): Promise<BridgeRelatedPaper[]> {
+    const source = file && !isIndexedNote(file) ? this.plugin.externalIndex?.findPath(file.path) : undefined;
+    if (source?.kind !== "zotero") { return Promise.resolve([]); }
+    const paper: PaperRef = { libraryID: source.libraryID, itemKey: source.itemKey };
+    const key = `${paper.libraryID}/${paper.itemKey}`, now = Date.now();
+    const known = this.references;
+    if (known && known.key === key && now - known.at < REFERENCES_TTL_MS) { return known.items; }
+    const items = this.plugin.bridge.relations(paper, "references")
+      .then((relations) => (relations.loaded ? relations.items : []), () => []);
+    this.references = { key, at: now, items };
+    return items;
   }
   renderSuggestion(suggestion: Suggestion, element: HTMLElement): void {
     if (suggestion.kind === "switch") { element.setText(`Search ${suggestion.to === "vault" ? "Vault documents" : "Zotero papers"} instead…`); return; }
-    if (suggestion.kind === "online") { element.addClass("unizero-suggestion"); element.setText(onlineRowLabel(suggestion.query)); return; }
-    if (suggestion.kind === "status") { element.addClass("unizero-suggestion__meta"); element.setText(suggestion.text); return; }
-    if (suggestion.kind === "found") {
+    if (suggestion.kind === "web") { element.addClass("unizero-suggestion"); element.setText(`Search Google Scholar for “${suggestion.query}” ↗`); return; }
+    if (suggestion.kind === "reference") {
       element.addClass("unizero-suggestion");
       element.createDiv({ cls: "unizero-suggestion__title", text: suggestion.paper.title });
-      element.createDiv({ cls: "unizero-suggestion__meta", text: discoveredMeta(suggestion.paper) });
+      element.createDiv({ cls: "unizero-suggestion__meta", text: referenceMeta(suggestion.paper) });
       return;
     }
     if (suggestion.kind === "paper") { renderSuggestion(suggestion.paper, element); }
@@ -220,7 +211,12 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
       const trigger = this.nociteAt(context.editor, context.start) ? "-@" : "@";
       context.editor.replaceRange(`${trigger}${suggestion.to} ${suggestion.query}`, context.start, context.end); return;
     }
-    if (suggestion.kind === "online") { void this.searchOnline(suggestion.query); return; }
+    if (suggestion.kind === "reference" || suggestion.kind === "web") {
+      // The typed query stays, so `@` finds the paper once it is saved to Zotero.
+      this.close();
+      window.open(suggestion.kind === "web" ? scholarSearchURL(suggestion.query) : referencePage(suggestion.paper), "_blank");
+      return;
+    }
     const context = this.context; if (!context) { return; }
     const key = "key" in event ? event.key : "";
     // `#` and `^` are shifted keys on most layouts, so they are checked first.
@@ -228,80 +224,6 @@ export class CitationSuggest extends EditorSuggest<Suggestion> {
   }
   private async pick(suggestion: Suggestion, next: Continue, context: EditorSuggestContext): Promise<void> {
     if (suggestion.kind === "paper" || suggestion.kind === "note") { return this.insert(suggestion, next, context); }
-    if (suggestion.kind === "found") { return this.importFound(suggestion.paper, next, context, suggestion.target); }
-  }
-  /** One `GET /discover` for the query, shown in place of the local results. */
-  private async searchOnline(query: string): Promise<void> {
-    const context = this.context; if (!context) { return; }
-    const { editor, file, start } = context;
-    const generation = ++this.onlineGeneration;
-    const show = (rows: Suggestion[]) => {
-      this.online = { editor, line: start.line, ch: start.ch, query: context.query, rows };
-      openSuggestions(this.app, editor, file);
-    };
-    show([{ kind: "status", text: "Searching online…" }]);
-    let rows: Suggestion[];
-    try {
-      const target = await this.importTarget(file);
-      const result = await this.plugin.bridge.discover(query, { libraryID: target.libraryID, limit: ONLINE_LIMIT });
-      rows = result.items.length
-        ? result.items.map((paper): Suggestion => ({ kind: "found", paper, target }))
-        : [{ kind: "status", text: `No online results for “${query}”.` }];
-    } catch (error) {
-      rows = [{ kind: "status", text: onlineFailure(error, query) }];
-    }
-    // The query changed, or the popup was dismissed, while the providers answered.
-    if (generation !== this.onlineGeneration) { return; }
-    if (!this.popupOpen) { this.online = undefined; return; }
-    show(rows);
-  }
-  /**
-   * Destinations for an import from this file. In a Zotero Raw or Canvas the
-   * paper it belongs to comes first; elsewhere the saved default. Zotero's list
-   * may be unavailable, in which case only those two remain.
-   */
-  private async importTarget(file: TFile | null): Promise<ImportTarget> {
-    const settings = this.plugin.settings;
-    const source = file && !isIndexedNote(file) ? this.plugin.externalIndex?.findPath(file.path) : undefined;
-    const suggested = source?.kind === "zotero"
-      ? { label: `With “${source.itemTitle}” (its collections)`, destination: { libraryID: source.libraryID, besideItemKey: source.itemKey } }
-      : undefined;
-    const destinations = await this.plugin.bridge.collections().then(destinationOptions, () => []);
-    const saved = settings.importLibraryID === null ? undefined
-      : { libraryID: settings.importLibraryID, collectionKey: settings.importCollectionKey || undefined };
-    const initial = defaultDestination(settings, destinations) || saved;
-    return { libraryID: suggested?.destination.libraryID ?? initial?.libraryID, destinations, initial, suggested };
-  }
-  /** Links a found paper, first adding it to Zotero after the user confirms. */
-  private async importFound(paper: BridgeDiscoveredPaper, next: Continue, context: EditorSuggestContext, known?: ImportTarget): Promise<void> {
-    if (paper.inLibrary && paper.libraryID !== undefined && paper.itemKey) {
-      return this.insert({ kind: "paper", paper: { citekey: "", libraryID: paper.libraryID, itemKey: paper.itemKey, title: paper.title, authors: paper.authors, year: paper.year } }, next, context);
-    }
-    if (!paper.importable) {
-      new Notice("This result has no DOI, arXiv ID or Semantic Scholar ID, so Zotero cannot add it."); return;
-    }
-    const { editor, start, end, file } = context;
-    const typed = editor.getRange(start, end);
-    this.close();
-    try {
-      // The search already listed the destinations; ask Zotero again only when it could not.
-      const target = known?.destinations.length ? known : await this.importTarget(file);
-      if (!target.destinations.length && !target.initial && !target.suggested) {
-        new Notice("Zotero lists no library to add the paper to."); return;
-      }
-      const attachments = this.plugin.settings.importAttachments;
-      const destination = await confirmImport(this.app, paper, { ...target, attachments });
-      if (!destination) { return; }
-      const progress = new Notice("Adding the paper to Zotero…", 0);
-      let imported;
-      try { imported = await this.plugin.bridge.importPaper(paper, destination, { attachments }); }
-      finally { progress.hide(); }
-      if (editor.getRange(start, end) !== typed) {
-        new Notice(`Added “${imported.title}” to Zotero, but the text changed meanwhile; insert the link again.`); return;
-      }
-      new Notice(imported.created ? `Added “${imported.title}” to Zotero.` : `“${imported.title}” was already in Zotero; linked to it.`);
-      await this.insert({ kind: "paper", paper: { citekey: "", libraryID: imported.libraryID, itemKey: imported.itemKey, title: imported.title || paper.title, authors: paper.authors, year: paper.year } }, next, context);
-    } catch (error) { this.plugin.reportError(error); }
   }
   /** Whether the query being completed was opened with `-@`: its span then starts at the `-`. */
   private nociteAt(editor: Editor, start: EditorPosition): boolean {

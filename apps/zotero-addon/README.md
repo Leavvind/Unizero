@@ -15,7 +15,7 @@ and MCP, and the client for `services/paper-runtime`.
 | Catalog & canvases | `src/projects/` | Paper catalog and project canvas persistence |
 | Bridge | `src/server/` | `/unizero/v1/*` for Obsidian and MCP ([Bridge contract](../../docs/ARCHITECTURE.md#bridge-contract)) |
 | Runtime client | `src/runtime-client/` | `/api/v1` client and launcher for `services/paper-runtime` |
-| UI | `src/ui/`, `addon/` | Panel, menus, item-pane section, Uniconnection tab, reader **Link to…** staging ([UNICONNECTION.md](../../docs/UNICONNECTION.md)) |
+| UI | `src/ui/`, `addon/` | Panel, menus, item-pane section, Uniconnection tab ([UNICONNECTION.md](../../docs/UNICONNECTION.md)) |
 
 Document conversion and annotation injection require `services/paper-runtime`; everything
 else runs inside Zotero alone. See
@@ -34,7 +34,6 @@ external dialog wiring.
 | Extracted bibliography | Owned attachment (`unizero:references`) | `ZoMiner References` JSON |
 | Citation excerpts | Child note (`unizero:excerpts`) | On the citing paper |
 | Vault mentions cache | `<dataDir>/unizero/vault-mentions.json` | Derived snapshot pushed by Obsidian |
-| Staged reader highlights | `<dataDir>/unizero/canvas-staging.json` | User queue cleared only on Obsidian ack ([UNICONNECTION.md §8](../../docs/UNICONNECTION.md#8-高亮暂存到-canvas)) |
 | Preferences | Zotero pref branch | Defaults in `addon/prefs.js` |
 
 The relation index (`UniConnection`) is memory-only. Empty Citations responses are cached

@@ -52,8 +52,10 @@ npm run build
     headings or block IDs.
   - `-@` writes a render-only link (`title="nocite"`): clickable, styled as a grey dashed
     tag, excluded from all indexes and panes.
-  - **Search online…** / **Look up DOI / arXiv…** queries Zotero's providers on demand
-    and prompts before adding a new paper to Zotero.
+  - In a paper's Raw or Canvas, papers it cites (from its cached References) that are not
+    in Zotero are listed too; choosing one opens its DOI / web page so you can save it with
+    the Zotero Connector. The last row searches Google Scholar for the query. Nothing is
+    added to Zotero from Obsidian.
 - **Link targets** (`unizero://` inside Obsidian; external callers use
   `obsidian://unizero?target=<encoded-uri>`):
 
@@ -93,10 +95,5 @@ in place. Design: [UNICONNECTION.md](../../docs/UNICONNECTION.md).
 - **Clipboard capture** (`Capture:` status bar): converts annotations copied in Zotero
   while Obsidian is in the background into Markdown quotes with PDF links—either **Auto
   capture** at cursor or **Add to the map** as a new Canvas Card (default: **Off**).
-- **Highlights linked in Zotero**: polls highlights queued via Zotero reader's
-  **Link to…** and appends them into the source paper's Canvas (**Linked papers** Group)
-  without stealing focus; it checks at once when Obsidian regains focus, and
-  **Take highlights linked in Zotero now** also retries papers whose Canvas could not be written
-  ([UNICONNECTION.md §8](../../docs/UNICONNECTION.md#8-高亮暂存到-canvas)).
 - **Merge Cards**: joins selected Canvas text Cards in reading order into the topmost
   Card, preserving connections (undoable; uses undocumented Canvas internals).

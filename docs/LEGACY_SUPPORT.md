@@ -33,6 +33,10 @@ Not every leftover belongs here. The removed Home Project View, Board and Graph 
 Nothing reads them any more, so they are inert files, not compatibility paths; the add-on
 does not delete them, because Board documents were user-authored. The project canvas
 (`src/projects/projectCanvasStore.ts`) uses its own `unizero/project-canvases/` directory
-and does not read or migrate old Board documents.
+and does not read or migrate old Board documents. Likewise the removed reader **Link to…**
+staging left `<Zotero data dir>/unizero/canvas-staging.json` (highlights never written
+into a Canvas) behind untouched, and the Obsidian plugin drops the removed online-import
+settings (`importLibraryID`, `importCollectionKey`, `importAttachments`) from `data.json`
+on load, as it does for other removed features.
 
 Legal provenance is recorded separately in `NOTICE`.

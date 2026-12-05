@@ -14,7 +14,6 @@ import {
   readItemPaperIdentifiers,
 } from "../modules/itemIdentifiers";
 import type { LiteratureCandidate, LiteratureSnapshot } from "../modules/literatureRelations";
-import { type DiscoveredCandidate, type DiscoverySource, importable } from "../modules/paperDiscovery";
 import type { ExcerptGroup } from "../modules/uniConnection";
 import type { ExcerptRecord } from "../zotero/excerptNoteFormat";
 import {
@@ -163,66 +162,6 @@ export interface BridgeRelatedPaper {
   itemKey?: string;
   /** Convenience alias when the library item has one; not the note address. */
   citekey?: string;
-}
-
-/** One `GET /discover` result: a paper found online, perhaps already in the library. */
-export interface BridgeDiscoveredPaper {
-  title: string;
-  authors: string[];
-  year?: string;
-  venue?: string;
-  url?: string;
-  doi?: string;
-  arxiv?: string;
-  semanticScholarPaperId?: string;
-  citationCount?: number;
-  /** Which provider supplied the record. */
-  source: DiscoverySource;
-  /** Whether `POST /items` can import it: it carries a DOI, arXiv ID, or S2 ID. */
-  importable: boolean;
-  /** Checked only in the request's `libraryID`; false when none was given. */
-  inLibrary: boolean;
-  /** Set when `inLibrary`, with `itemKey`, the durable address for notes. */
-  libraryID?: number;
-  itemKey?: string;
-}
-
-export interface BridgeDiscovery {
-  query: string;
-  /** How the query was read: an exact identifier, or search text. */
-  kind: "doi" | "arxiv" | "s2" | "text";
-  source?: DiscoverySource;
-  items: BridgeDiscoveredPaper[];
-}
-
-/** The `POST /items` answer: the created item, or the one already in the library. */
-export interface BridgeImportedPaper {
-  libraryID: number;
-  itemKey: string;
-  title: string;
-  created: boolean;
-}
-
-export function bridgeDiscoveredPaper(
-  candidate: DiscoveredCandidate,
-  item: Zotero.Item | undefined,
-): BridgeDiscoveredPaper {
-  return {
-    title: candidate.title,
-    authors: candidate.authors,
-    year: candidate.year,
-    venue: candidate.venue,
-    url: candidate.url,
-    doi: candidate.identifiers.doi,
-    arxiv: candidate.identifiers.arxiv,
-    semanticScholarPaperId: candidate.identifiers.semanticScholarPaperId,
-    citationCount: candidate.citationCount,
-    source: candidate.source,
-    importable: importable(candidate.identifiers),
-    inLibrary: Boolean(item),
-    libraryID: item ? item.libraryID : undefined,
-    itemKey: item ? String(item.key) : undefined,
-  };
 }
 
 export interface BridgeRelations {

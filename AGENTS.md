@@ -42,9 +42,8 @@ when touching links, Vault UIDs, panes, or Uniconnection.
    carry `unizero:<kind>`; display titles and storage paths are not identity.
 5. **The bridge is mostly read-only and never acts unbidden.** GET endpoints never mutate
    Zotero; POSTs act only on a paper's own conversion or Raw/Canvas attachments without
-   erasing files, except `POST /items`, which only adds a paper by identifier, and
-   `POST /vault-mentions` and `POST /canvas-staging/ack`, which change only the
-   add-on's own files ([Bridge contract](docs/ARCHITECTURE.md#bridge-contract)). Rendering,
+   erasing files, except `POST /vault-mentions`, which changes only the add-on's own
+   files ([Bridge contract](docs/ARCHITECTURE.md#bridge-contract)). Rendering,
    indexing, or opening panes never triggers provider traffic, runtime startup, or
    conversion unless explicitly requested (e.g. `fetch=1`).
 6. **The runtime is separate and talks only through `/api/v1`.** The add-on imports no
@@ -74,7 +73,7 @@ when touching links, Vault UIDs, panes, or Uniconnection.
   links automatically.
 - **Guard Obsidian editor internals.** Live-preview `unizero://` click interception
   (`onEditorClick`) and chained destination autocomplete rely on Obsidian 1.15 internals
-  (`docs/UNICONNECTION.md` §9.2); recheck both when changing editor hooks or upgrading
+  (`docs/UNICONNECTION.md` §8.2); recheck both when changing editor hooks or upgrading
   Obsidian types.
 
 ## Zotero constraints

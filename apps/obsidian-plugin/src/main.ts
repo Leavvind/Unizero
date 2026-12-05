@@ -44,7 +44,6 @@ import { scanDocumentLinks, retargetInlineLink, type DocumentLink } from "./docu
 import { confirm } from "./choiceModal";
 import { UnizeroBridge, BRIDGE_API, type BridgePaper } from "./bridge";
 import { CanvasCapture, isCaptureMode } from "./capture/canvasCapture";
-import { CanvasStagingSync } from "./capture/canvasStagingSync";
 import {
   citationText,
   type PaperRef,
@@ -72,8 +71,6 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
   capture!: CanvasCapture;
   identity!: VaultIdentity;
   private vaultMentionSync?: VaultMentionSync;
-  /** Writes highlights staged in Zotero's reader into their papers' Canvases. */
-  private canvasStaging?: CanvasStagingSync;
   externalIndex?: ExternalIndex;
   currentDocument?: TFile;
   currentExternal?: SourceDocument;
@@ -117,10 +114,6 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
         subscribe: (listener) => this.vaultIndex.links.subscribe(listener),
       });
       this.vaultMentionSync.start();
-      this.canvasStaging = new CanvasStagingSync(this);
-      this.canvasStaging.start();
-      // Back from staging highlights in Zotero: take them now rather than at the next idle pass.
-      this.registerDomEvent(window, "focus", () => { void this.canvasStaging?.pollNow(); });
       this.registerEvent(this.app.vault.on("create", (file) => {
         if (file instanceof TFile && isIndexedNote(file)) {
           void this.vaultIndex.indexFile(file);
@@ -254,16 +247,6 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
       else { new Notice("Place the cursor inside a UniZero Markdown link first."); }
     } });
     this.addCommand({
-      id: "canvas-staging-now",
-      name: "Take highlights linked in Zotero now",
-      callback: () => {
-        if (!this.canvasStaging) { new Notice("UniZero is still starting."); return; }
-        void this.canvasStaging.pollNow({ retryHeld: true }).then((ran) => {
-          if (!ran) { new Notice("UniZero is already taking highlights from Zotero."); }
-        });
-      },
-    });
-    this.addCommand({
       id: "test-connection",
       name: "Test the Zotero connection",
       callback: () => { void this.testConnection(); },
@@ -275,7 +258,6 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
     // teardown; the store's listeners belong to elements that go with them.
     this.stopped = true;
     this.vaultMentionSync?.stop();
-    this.canvasStaging?.stop();
     window.clearInterval(this.externalTimer);
     for (const timer of this.externalEdits.values()) { window.clearTimeout(timer); }
     this.externalEdits.clear();
@@ -304,8 +286,11 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
     }
     if (!Array.isArray(this.settings.sourceLibraryIDs)) { this.settings.sourceLibraryIDs = []; }
     // Settings of removed features: the vault Raw folder (Raw is a Zotero attachment
-    // now) and the bare-citation pill appearance.
-    for (const key of ["literatureFolder", "itemKeyProperty", "citekeyProperty", "pillLabel", "pillStyle"]) {
+    // now), the bare-citation pill appearance, and online `@` import.
+    for (const key of [
+      "literatureFolder", "itemKeyProperty", "citekeyProperty", "pillLabel", "pillStyle",
+      "importLibraryID", "importCollectionKey", "importAttachments",
+    ]) {
       delete (this.settings as unknown as Record<string, unknown>)[key];
     }
     if (typeof this.settings.shareVaultMentions !== "boolean") {
@@ -316,16 +301,6 @@ export default class UnizeroPlugin extends Plugin implements LinkHost {
     }
     if (!isCaptureMode(this.settings.captureMode)) {
       this.settings.captureMode = DEFAULT_SETTINGS.captureMode;
-    }
-    const importLibrary = this.settings.importLibraryID;
-    if (importLibrary !== null && !(Number.isSafeInteger(importLibrary) && importLibrary > 0)) {
-      this.settings.importLibraryID = null;
-    }
-    if (typeof this.settings.importCollectionKey !== "string" || !/^[A-Za-z0-9]*$/.test(this.settings.importCollectionKey)) {
-      this.settings.importCollectionKey = "";
-    }
-    if (typeof this.settings.importAttachments !== "boolean") {
-      this.settings.importAttachments = DEFAULT_SETTINGS.importAttachments;
     }
   }
 

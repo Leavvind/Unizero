@@ -10,7 +10,7 @@ Obsidian is the active note-taking front end.
 
 The **active product surface** for day-to-day reading and writing:
 
-- free-text `@` search against the Zotero library, Vault notes, and online providers (with explicit import by identifier);
+- free-text `@` search against the Zotero library and Vault notes, with one-click web pages (DOI / Google Scholar) for cited papers not yet in Zotero;
 - standard Markdown UniZero links with durable Zotero item or Vault UID targets;
 - a library pane for browsing collections and inserting citations;
 - a paper pane with metadata, Key passages, References, Citations, and provider Bibliography;

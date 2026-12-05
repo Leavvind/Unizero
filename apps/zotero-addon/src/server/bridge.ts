@@ -20,19 +20,12 @@
  *   `POST /restore-raw` replaces Raw with a copy of Raw Backup, trashing the old
  *   one. `POST /vault-mentions` stores the Obsidian plugin's snapshot of paper links
  *   in Vault notes in the add-on's own cache, for Uniconnection's Citations; it
- *   touches no Zotero item. `POST /items` is the one import: it adds a paper by
- *   DOI, arXiv ID, or S2 ID (metadata resolved here, never taken from the body), or
- *   returns the item already holding it; it never edits or removes an item.
- *   `POST /canvas-staging/ack` removes highlights the plugin has written into a
- *   Canvas from the add-on's own staging queue (`GET /canvas-staging` lists them);
- *   it touches no Zotero item either.
- *   Nothing is erased, and none accepts bibliographic edits, Paper-catalog writes,
- *   or file contents from the editor.
+ *   touches no Zotero item. Nothing is erased, and none creates an item or accepts
+ *   bibliographic edits, Paper-catalog writes, or file contents from the editor.
  * - **No unrequested provider traffic.** Relations answer from cache. A cache miss
  *   returns `loaded: false` so the consumer can prompt, exactly as Unizero Home
- *   does; only an explicit `fetch=1` is allowed to reach the network. `GET
- *   /discover` and `POST /items` reach providers because calling them is the
- *   request. Opening a note must never turn into a silent round of provider calls.
+ *   does; only an explicit `fetch=1` is allowed to reach the network. Opening a note
+ *   must never turn into a silent round of provider calls.
  * - **Templates are listed, never started for.** `GET /templates` asks the paper
  *   runtime only when it is already running; a stopped runtime is reported as
  *   `available: false` rather than launched, as the Zotero item menu does.
@@ -73,18 +66,6 @@ import type Views from "../modules/views";
 import { uniConnection } from "../modules/uniConnection";
 import { parseVaultSnapshot, VaultSnapshotError } from "../modules/vaultMentionIndex";
 import { vaultMentions } from "../zotero/vaultMentionStore";
-import { canvasStaging } from "../zotero/canvasStagingStore";
-import { parseAckBody, parseSkipSources, StagingError } from "../modules/canvasStaging";
-import { resolveLibraryMembership } from "../modules/literatureRelations";
-import {
-  candidateBaseInfo,
-  discoverPapers,
-  DiscoveryRequestError,
-  DiscoveryUnavailableError,
-  parseDiscoveryQuery,
-  parseImportRequest,
-} from "../modules/paperDiscovery";
-import { discoveryProviders, ImportTargetError, importDiscoveredPaper } from "../zotero/paperImport";
 import type { LiteratureRelationKind } from "../modules/literatureRelations";
 import {
   BRIDGE_API_VERSION,
@@ -92,7 +73,6 @@ import {
   bridgeCanvas,
   bridgeCollectionItems,
   bridgeCollections,
-  bridgeDiscoveredPaper,
   bridgePaperFromItem,
   bridgeExcerptGroups,
   bridgeRelationsFromSnapshot,
@@ -123,10 +103,6 @@ const CANVAS = `${ROOT}/canvas`;
 const TRASH = `${ROOT}/trash`;
 const RESTORE_RAW = `${ROOT}/restore-raw`;
 const VAULT_MENTIONS = `${ROOT}/vault-mentions`;
-const DISCOVER = `${ROOT}/discover`;
-const ITEMS = `${ROOT}/items`;
-const CANVAS_STAGING = `${ROOT}/canvas-staging`;
-const CANVAS_STAGING_ACK = `${ROOT}/canvas-staging/ack`;
 
 
 interface BridgeTemplate {
@@ -335,10 +311,6 @@ async function handlePing(): Promise<BridgeResponse> {
       "link-targets",
       "excerpts",
       "vault-mentions",
-      "discover",
-      "import",
-      "canvas-staging",
-      "canvas-staging-skip",
     ],
     ready: Boolean(activeViews()),
   });
@@ -643,98 +615,6 @@ async function handleVaultMentions(_query: RequestQuery, body: unknown): Promise
   return json(200, { vaultID: snapshot.vaultID, mentions: snapshot.mentions.length });
 }
 
-/**
- * Search providers for papers, online. Only this explicit request reaches the
- * network; nothing here changes Zotero. With `libraryID`, each result says
- * whether that library already holds it.
- */
-async function handleDiscover(query: RequestQuery): Promise<BridgeResponse> {
-  const parsed = parseDiscoveryQuery(query.q);
-  if (!parsed) { return failure(400, "q is required"); }
-  const libraryID = optionalLibraryID(query);
-  if (query.libraryID !== undefined && (libraryID === undefined || !Zotero.Libraries.get(libraryID))) {
-    return failure(404, `no library ${query.libraryID}`);
-  }
-  let result;
-  try {
-    // discoverPapers clamps the limit and falls back to its default.
-    result = await discoverPapers(parsed, Number(query.limit), discoveryProviders);
-  } catch (error) {
-    if (error instanceof DiscoveryUnavailableError) { return failure(502, error.message); }
-    throw error;
-  }
-  const infos = result.items.map(candidateBaseInfo);
-  const membership = libraryID === undefined
-    ? undefined
-    : await resolveLibraryMembership(libraryID, infos);
-  return json(200, {
-    query: String(query.q || "").trim(),
-    kind: result.kind,
-    source: result.source,
-    items: result.items.map((candidate, index) =>
-      bridgeDiscoveredPaper(candidate, membership?.get(infos[index]))),
-  });
-}
-
-/**
- * Add one paper to a library by identifier, or return the item that already
- * holds it. The body names identifiers only; the add-on resolves the metadata.
- * Creates at most one regular item and never edits or removes an existing one.
- */
-async function handleItems(_query: RequestQuery, body: unknown): Promise<BridgeResponse> {
-  let request;
-  try {
-    request = parseImportRequest(typeof body === "string" ? JSON.parse(body) : body);
-  } catch (error) {
-    if (error instanceof DiscoveryRequestError || error instanceof SyntaxError) {
-      return failure(400, error.message);
-    }
-    throw error;
-  }
-  try {
-    const { item, created } = await importDiscoveredPaper(request);
-    return json(created ? 201 : 200, {
-      libraryID: item.libraryID,
-      itemKey: String(item.key),
-      title: String(item.getField("title") || ""),
-      created,
-    });
-  } catch (error) {
-    if (error instanceof ImportTargetError) { return failure(error.status, error.message); }
-    throw error;
-  }
-}
-
-/**
- * Highlights staged in the reader for a paper's Canvas (docs/UNICONNECTION.md §8),
- * oldest first, for the Obsidian plugin to write. `skip` (`libraryID/itemKey,…`)
- * leaves out source papers whose Canvas the plugin cannot write yet, so their
- * requests do not hide newer ones. Listing changes nothing: a request stays until
- * `POST /canvas-staging/ack` confirms it.
- */
-async function handleCanvasStaging(query: RequestQuery): Promise<BridgeResponse> {
-  const limit = Number(query.limit);
-  return json(200, await canvasStaging.list(Number.isInteger(limit) ? limit : undefined, parseSkipSources(query.skip)));
-}
-
-/**
- * Forget staged highlights the plugin has written into their Canvas (JSON body
- * `{ ids }`). Only the add-on's own queue changes; unknown ids are ignored, so a
- * repeated confirmation is harmless.
- */
-async function handleCanvasStagingAck(_query: RequestQuery, body: unknown): Promise<BridgeResponse> {
-  let ids;
-  try {
-    ids = parseAckBody(typeof body === "string" ? JSON.parse(body) : body);
-  } catch (error) {
-    if (error instanceof StagingError || error instanceof SyntaxError) {
-      return failure(400, error.message);
-    }
-    throw error;
-  }
-  return json(200, await canvasStaging.ack(ids));
-}
-
 /** Prefer the frontmost main window; fall back to any open one. */
 function resolveMainWindow(): Window | null {
   try {
@@ -803,10 +683,6 @@ const endpoints: Record<string, () => void> = {
   [TRASH]: endpointFor("trash", handleTrash, ["POST"]),
   [RESTORE_RAW]: endpointFor("restore-raw", handleRestoreRaw, ["POST"]),
   [VAULT_MENTIONS]: endpointFor("vault-mentions", handleVaultMentions, ["POST"]),
-  [DISCOVER]: endpointFor("discover", handleDiscover),
-  [ITEMS]: endpointFor("items", handleItems, ["POST"]),
-  [CANVAS_STAGING]: endpointFor("canvas-staging", handleCanvasStaging),
-  [CANVAS_STAGING_ACK]: endpointFor("canvas-staging-ack", handleCanvasStagingAck, ["POST"]),
 };
 
 let registered = false;

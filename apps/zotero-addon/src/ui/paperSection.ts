@@ -31,7 +31,7 @@ import { convertItems } from "../features/conversion/commands";
 import { defaultTemplateId } from "../features/conversion/settings";
 import { canvasAttachment, ensureCanvasAttachment } from "../zotero/canvasAdapter";
 import { attachmentSummary, rawAttachment } from "../zotero/literatureCollectionAdapter";
-import { libraryHit } from "../zotero/librarySearch";
+import { libraryHit } from "../zotero/libraryHit";
 import { launchObsidianURL } from "../zotero/obsidianLaunch";
 import { paperLinks } from "../zotero/paperLinkSources";
 import { openPdfAnchor } from "../zotero/pdfAnchors";

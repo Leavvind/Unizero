@@ -109,8 +109,7 @@ until executable code or a real schema needs it.
 | Change Uniconnection (tab, toolbar button, paper page in the canvas drawer) | `apps/zotero-addon/src/ui/unizeroHome.ts`, `unizeroHomeModel.ts` |
 | Change the UniZero item-pane section (Raw / Canvas buttons, forward / backward links) | `apps/zotero-addon/src/ui/paperSection.ts`, `paperSectionModel.ts` |
 | Change how Raw / Canvas links become paper relations | `apps/zotero-addon/src/modules/paperLinkIndex.ts`, `src/zotero/paperLinkSources.ts`, `src/zotero/pdfAnchors.ts` |
-| Change online `@` discovery or import by identifier | Plugin: `src/onlineImport.ts`, `src/importModal.ts`; Add-on: `src/modules/paperDiscovery.ts`, `src/zotero/paperImport.ts` |
-| Change reader **Link to…** menu and Canvas staging | Add-on: `src/ui/readerLinkMenu.ts`, `src/modules/inTextCitations.ts`, `canvasStaging.ts`, `src/zotero/citationCandidates.ts`, `highlightStaging.ts`; Plugin: `src/capture/stagingArea.ts`, `canvasStagingSync.ts` |
+| Change `@`'s rows for cited papers outside the library (open the web page) | Plugin: `src/suggest.ts`, `src/referenceRows.ts` |
 | Change Vault-to-Zotero paper mention sync | Plugin: `src/vaultMentionSync.ts`; Add-on: `src/modules/vaultMentionIndex.ts`, `src/zotero/vaultMentionStore.ts` |
 | Change References / Citations data, providers, or preferences | `apps/zotero-addon/src/modules/` |
 | Change the derived relation index or maintenance | `apps/zotero-addon/src/modules/uniConnection.ts`, `uniConnectionSync.ts` |

@@ -51,7 +51,7 @@ import { openPdfAnchor } from "../zotero/pdfAnchors";
 import { launchObsidianURL } from "../zotero/obsidianLaunch";
 import { canvasAttachment, ensureCanvasAttachment } from "../zotero/canvasAdapter";
 import { attachmentSummary, pdfAttachment, rawAttachment } from "../zotero/literatureCollectionAdapter";
-import { libraryHit } from "../zotero/librarySearch";
+import { libraryHit } from "../zotero/libraryHit";
 import { pdfAnchorPage } from "@unizero/links";
 import { PROJECT_CANVAS_CSS, ProjectCanvas } from "./projectCanvas";
 import type { CanvasPair } from "../projects/projectCanvasModel";

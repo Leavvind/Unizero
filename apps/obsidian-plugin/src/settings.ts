@@ -7,7 +7,6 @@ import {
 } from "./capture/canvasCapture";
 import type UnizeroPlugin from "./main";
 import { coverageSummary } from "./backlinksView";
-import { destinationOptions, destinationValue, type DestinationOption } from "./onlineImport";
 
 export interface UnizeroSettings {
   /** Zotero's built-in HTTP server. Changing the port here matches Zotero's own. */
@@ -48,15 +47,6 @@ export interface UnizeroSettings {
   showSubcollectionItems: boolean;
   /** How Zotero excerpts reach Canvas text Cards; off unless the user picks one. */
   captureMode: CaptureMode;
-  /**
-   * Where `@` online import files a paper written in a Vault note. `null` means
-   * the first library Zotero lists (My Library).
-   */
-  importLibraryID: number | null;
-  /** A collection of that library; empty string means the library root. */
-  importCollectionKey: string;
-  /** Let Zotero download an imported paper's open-access PDF. */
-  importAttachments: boolean;
 }
 
 export const DEFAULT_SETTINGS: UnizeroSettings = {
@@ -74,9 +64,6 @@ export const DEFAULT_SETTINGS: UnizeroSettings = {
   lastCollectionKey: "",
   showSubcollectionItems: true,
   captureMode: "off",
-  importLibraryID: null,
-  importCollectionKey: "",
-  importAttachments: true,
 };
 
 export class UnizeroSettingTab extends PluginSettingTab {
@@ -153,7 +140,6 @@ export class UnizeroSettingTab extends PluginSettingTab {
     this.unsubscribeCoverage = this.plugin.vaultIndex.links.subscribe(describe);
 
     this.addTemplateSetting(containerEl);
-    this.addImportSettings(containerEl);
 
     new Setting(containerEl).setName("Canvas notes").setHeading();
 
@@ -194,49 +180,6 @@ export class UnizeroSettingTab extends PluginSettingTab {
             if (isCaptureMode(value)) { await this.plugin.capture.setMode(value); }
           });
       });
-  }
-
-  /**
-   * Online `@` import. The destination list comes from Zotero, so the saved
-   * choice is kept as an option while Zotero is not reachable.
-   */
-  private addImportSettings(containerEl: HTMLElement): void {
-    new Setting(containerEl).setName("Online import").setHeading();
-    const description =
-      "Where a paper found with “Search online” in @ is added when you write in a Vault note. "
-      + "In a Zotero Raw or Canvas it goes with that paper's collections instead (needs "
-      + "Index Zotero documents). The confirmation dialog can change it each time.";
-    const settings = this.plugin.settings;
-    const savedValue = () => settings.importLibraryID === null
-      ? ""
-      : destinationValue({ libraryID: settings.importLibraryID, collectionKey: settings.importCollectionKey || undefined });
-    const setting = new Setting(containerEl).setName("Default destination").setDesc(description);
-    setting.addDropdown((dropdown) => {
-      const fill = (options: DestinationOption[]) => {
-        dropdown.selectEl.empty();
-        dropdown.addOption("", "My Library (first library)");
-        for (const option of options) { dropdown.addOption(option.value, option.label); }
-        const saved = savedValue();
-        if (saved && !options.some((option) => option.value === saved)) { dropdown.addOption(saved, saved); }
-        dropdown.setValue(saved);
-      };
-      fill([]);
-      dropdown.onChange(async (value) => {
-        const [library, collection] = value.split("/");
-        settings.importLibraryID = value ? Number(library) : null;
-        settings.importCollectionKey = value ? collection || "" : "";
-        await this.plugin.saveSettings("none");
-      });
-      void this.plugin.bridge.collections().then(
-        (listing) => fill(destinationOptions(listing)),
-        () => setting.setDesc(`${description} Zotero is not reachable; the saved choice is kept.`),
-      );
-    });
-    new Setting(containerEl).setName("Download PDFs on import")
-      .setDesc("Let Zotero fetch the open-access PDF of an imported paper, as “Add Item by Identifier” does.")
-      .addToggle((toggle) => toggle.setValue(settings.importAttachments).onChange(async (value) => {
-        settings.importAttachments = value; await this.plugin.saveSettings("none");
-      }));
   }
 
   /**

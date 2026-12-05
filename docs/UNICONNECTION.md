@@ -5,7 +5,7 @@ UniZero 横跨 Zotero（权威书目与附件存储）和 Obsidian（日常阅�
 1. **手写文档链接层（§1–§4）**：用户在 Vault 笔记、论文 Raw Markdown 或论文 Canvas 中显式写入 `unizero://` 链接。Obsidian 插件与 Zotero add-on 共用 `@unizero/links` 解析文档，派生出双向链接面板、论文摘抄（Key）以及跨论文的阅读关联。
 2. **书目缓存反向索引层（§5–§6）**：Zotero add-on 从在线数据源缓存的 `References` 分片与历史 `unizero:excerpts` 子笔记中，在内存里构建库内反向引用与文献耦合（Relation），用于在尚未撰写笔记时发现潜在相关文献。
 
-围绕这两套基础机制，§7 与 §8 说明两类跨端建链与捕获流程（Obsidian `@` 在线搜索入库、Zotero 阅读器高亮关联并暂存到 Canvas），§9 汇总跨进程边界与宿主内部接口兼容备忘。用户侧用法见 [Obsidian 插件说明](../apps/obsidian-plugin/README.md) 与 [Zotero add-on 说明](../apps/zotero-addon/README.md)，跨进程契约见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+围绕这两套基础机制，§7 说明 Obsidian `@` 如何把尚未入库的论文引到它的网页、交由用户自己保存进 Zotero，§8 汇总跨进程边界与宿主内部接口兼容备忘。用户侧用法见 [Obsidian 插件说明](../apps/obsidian-plugin/README.md) 与 [Zotero add-on 说明](../apps/zotero-addon/README.md)，跨进程契约见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 代码落点
 
@@ -18,8 +18,7 @@ UniZero 横跨 Zotero（权威书目与附件存储）和 Obsidian（日常阅�
 | Obsidian 关系与反链面板（§4.2） | 插件 `src/detailView.ts`、`src/paperRelations.ts`、`src/backlinksView.ts`、`src/outgoingLinks*.ts`、`src/unlinkedMentions.ts` |
 | 书目反向索引与文献耦合（§5） | add-on `src/modules/uniConnection.ts`、`src/modules/uniConnectionSync.ts` |
 | 引用摘句兼容读写（§6） | add-on `src/zotero/excerptNote*.ts`、`src/zotero/excerptAnnotations.ts` |
-| `@` 在线搜索与入库（§7） | add-on `src/modules/paperDiscovery.ts`、`src/zotero/paperImport.ts`；插件 `src/onlineImport.ts`、`src/importModal.ts` |
-| 阅读器高亮暂存到 Canvas（§8） | add-on `src/ui/readerLinkMenu.ts`、`src/modules/inTextCitations.ts`、`src/modules/canvasStaging.ts`、`src/zotero/citationCandidates.ts`、`src/zotero/highlightStaging.ts`；插件 `src/capture/stagingArea.ts`、`src/capture/canvasStagingSync.ts` |
+| `@` 未入库论文的网页行（§7） | 插件 `src/suggest.ts`、`src/referenceRows.ts` |
 
 ---
 
@@ -104,12 +103,11 @@ Zotero 侧的 Uniconnection 不能以“Obsidian 必须同时运行”为前提�
 
 ### 3.3 单端写入边界
 
-所有对既有笔记与 Canvas 内容的编辑统一收敛在 Obsidian 侧执行，避免跨进程并发覆写。Zotero add-on 侧允许执行的本地文件写操作严格限定在以下四处：
+所有对既有笔记与 Canvas 内容的编辑统一收敛在 Obsidian 侧执行，避免跨进程并发覆写。Zotero add-on 侧允许执行的本地文件写操作严格限定在以下三处：
 
 1. 用户显式点击 `+ Canvas`（或 `POST /canvas`）时，为尚无 Canvas 的论文创建空 `unizero:canvas` 附件；
 2. 用户显式触发 **Convert** 时，生成首次 `unizero:raw` 或更新 `unizero:raw-backup`；
-3. 保存 Zotero 自身独有的项目画布文件（`<dataDir>/unizero/project-canvases/*.json`，Obsidian 不读写该目录）；
-4. 在阅读器中将选中的高亮写入暂存队列 `canvas-staging.json`，交由 Obsidian 插件拉取并写入论文 Canvas（见 §8）。
+3. 保存 Zotero 自身独有的项目画布文件（`<dataDir>/unizero/project-canvases/*.json`，Obsidian 不读写该目录）。
 
 ---
 
@@ -161,55 +159,35 @@ Obsidian 提供三个互补面板，数据每次均从共享链接索引与桥�
 
 ## 6. 引用摘句
 
-早期版本的 UniZero 支持将施引论文 A 中提及被引论文 B 的原句摘录保存在 A 下方带 `unizero:excerpts` 标签的 Zotero 子笔记里。随着论文精读与跨文献摘录全面转向 Raw 与 Canvas（§1、§8），Zotero 侧原有的摘句界面已移除，目前代码中写入摘句笔记的函数暂无界面调用入口；但系统完整保留了既有子笔记的读取、内存索引纳入以及桥接 `GET /relations` 返回值中的 `excerpts` 字段，确保历史笔记数据不丢失且可供后续只读展示使用。
+早期版本的 UniZero 支持将施引论文 A 中提及被引论文 B 的原句摘录保存在 A 下方带 `unizero:excerpts` 标签的 Zotero 子笔记里。随着论文精读与跨文献摘录全面转向 Raw 与 Canvas（§1），Zotero 侧原有的摘句界面已移除，目前代码中写入摘句笔记的函数暂无界面调用入口；但系统完整保留了既有子笔记的读取、内存索引纳入以及桥接 `GET /relations` 返回值中的 `excerpts` 字段，确保历史笔记数据不丢失且可供后续只读展示使用。
 
 - **单子笔记归属与容错存储**：每篇施引论文至多持有一条带 `unizero:excerpts` 标签的子笔记（按标签判定所有权，被引论文一侧只读聚合）。笔记内按 `<h2>` 标题中的 `zotero://select` 链接区分被引目标小节（仅认同一文库内的条目链接，忽略跨库链接），单条摘句以 PDF 批注的 `annotationKey` 为唯一身份，同时在笔记正文中保存原文文本与页码，即使原 PDF 批注日后被删除仍能正常展示。
 - **宽松解析与隔离统计**：解析器对用户手写的不符合固定结构的段落原样保留、定点跳过；历史摘句不会自动迁移进 Canvas，也不混入 §1 的手写文档链接计数。
 
 ---
 
-## 7. `@` 在线搜索与入库
+## 7. `@` 未入库论文的网页行
 
-在 Obsidian 写作或记笔记时，用户经常会引用一篇手头尚未收入 Zotero 的外部论文。为了不打断写作流，系统将在线检索与入库做成显式两步链路，计算与网络请求全部交由 Zotero add-on 执行，Obsidian 插件只通过桥接调用：
+在论文 X 的 Raw 或 Canvas 里写作时，用户常想引用一篇 X 引用过、但尚未收入 Zotero 的论文。UniZero 不替用户入库：在线检索的命中率不足以信任，由用户在论文网页上用 Zotero Connector 等方式自己保存出错更少。`@` 只负责把用户最快地带到那篇论文的网页：
 
-1. 用户在编辑器输入 `@关键词` 时，补全列表始终优先展示本地文库匹配结果；只有用户主动选中列表底部的 **Search online…** 或 **Look up DOI / arXiv…** 时，插件才调用桥接 `GET /discover` 发起在线检索，并在同一补全弹窗内原位替换为检索结果。
-2. 用户选中某条外部候选后，弹出入库确认框选择目标文库与分类（在论文 Raw / Canvas 中编辑时默认优先选中当前论文所在的文库与分类；取消确认则直接退出，不在文档中留下半截文本）。确认后插件调用 `POST /items`，由 add-on 拉取权威元数据入库并返回最终的 `libraryID + itemKey`，插件随即在原光标处插入标准 `unizero://paper/…` 链接。
-
-- **区分上游故障与无结果（`GET /discover`）**：接口只读，支持按 DOI / arXiv 精确查询或检索 Semantic Scholar / OpenAlex；当所有上游数据源均请求失败时返回 `502`，与“正常检索但无匹配文献（返回空数组）”严格区分，避免将网络异常误导为查无此文。
-- **服务端重解析与保守查重（`POST /items`）**：桥接只接收外部标识符（`doi`、`arxiv`、`semanticScholarPaperId`）和目标位置，不采信前端传入的标题或作者字段，统一由 add-on 重新向数据源解析权威元数据；若解析失败则直接报错，不创建空壳占位条目。同一文库内的入库请求串行执行查重：优先比对持久标识符；若仅靠标题命中已有条目，则必须年份一致且双方不存在冲突的标识符才复用已有条目（返回 `200`），否则新建条目（返回 `201`）。当目标文库只读或不可写时直接返回 `403`，不会静默回退写入个人文库。
-
----
-
-## 8. 高亮暂存到 Canvas
-
-在 Zotero 阅读器中精读论文 X 时，读者常会划出一段包含文献引用的高亮，希望把它归集到 X 自己的 Canvas 笔记中代表被引论文 A 的卡片上。由于 Zotero 不能直接修改可能正在 Obsidian 中打开的 `.canvas` 文件（§3.3），系统通过持久化暂存队列在两端之间完成无感交接：
-
-1. **阅读器内选择目标**：用户在 Zotero 阅读器中右键一条或多条高亮，点击 `Link to…`，在展开的自绘菜单中直接点选从高亮正文识别出的被引论文 A（或点 `Another paper…` 搜索其他库内论文 / 选择论文 X 自身记为 Key）。
-2. **Zotero 侧入队落盘**：add-on 将源论文 X、目标论文 A、批注 `annotationKey`、高亮文本、批注评论、物理页码及 `zotero://open-pdf/…` 链接写入 `<dataDir>/unizero/canvas-staging.json`。若 X 此时还没有 Canvas，这一显式用户动作会先通过 `+ Canvas` 为 X 创建空的 `unizero:canvas` 附件；队列已满或不可读时在创建 Canvas 之前就拒绝，不留下多余附件。
-3. **Obsidian 侧拉取写入并确认**：插件在后台轮询 `GET /canvas-staging`，通过 `/artifacts` 找到 X 的 Canvas，在准备区（**Linked papers** Group）定位或创建代表 A 的卡片并追加高亮，保存成功后调用 `POST /canvas-staging/ack` 通知 add-on 删除已处理的队列项。队列为空时轮询间隔逐步放宽（4 秒至 30 秒），Obsidian 窗口重新获得焦点时立即拉取一次。全程既不占用系统剪贴板（不冲掉用户复制的内容），也不调用 `obsidian://` 抢走阅读器焦点，与剪贴板捕获模式（`Add to the map`）和编辑器 `@` 链接互不干扰。
-
-具体环节的关键取舍如下：
-
-- **暂存队列按用户数据持久化**：不同于可随时丢弃重建的索引缓存，暂存请求在被 Obsidian 写入 Canvas 之前别处没有任何副本，记录的是用户的明确归档选择。因此 `canvas-staging.json` 跨 Zotero 重启持久保留，仅凭插件的 `ack` 移除。同一 `(X, A, annotationKey)` 再次暂存时原地覆盖更新；当积压未消费请求达到上限（1000 条）时拒绝新请求并提示，不丢弃尚未写入的旧请求。队列文件无法读取时，先将其改名为 `canvas-staging.json.unreadable-<时间>` 保留再继续；连改名也失败则本次运行拒绝暂存，绝不覆盖原文件。
-- **按需构建引文表与保守匹配**：为保证阅读器日常右键响应零开销，右键菜单只挂一个 `Link to…` 入口，不做任何预查询；点击 `Link to…` 后才在内存里为论文 X 建立引文候选表——读取 X 本地缓存的 `References` 分片，提取分片与高亮文本中出现的作者姓氏对文库做一次按姓氏检索（不扫全库、不请求在线数据源；当 `UniConnection` 通知所属文库有条目或缓存变动时将该表标脏，下次点击再重读；表未过期时只为新出现的姓氏补充检索）。每条高亮单独识别引文，不会把上一条末尾与下一条开头拼成一条引文。正文引文识别仅针对作者–年份格式（如 `Cohen and Lou (2012)`、`(Bali et al., 2021)`，不猜 `[12]` 数字标号；部分 PDF 文字层把括号存成 `~`、`!`，如 `Barberis et al. ~1998!`，含年份的 `~…!` 按括号识别），综合核对年份、作者人数与姓氏：无歧义命中直接列出（多篇均无歧义时提供一键关联全部），存在多篇同名同年候选时全部列出供用户判断且不提供一键全选；缓存 References 中存在但尚未入库的文献显示为外部网页打开项（DOI 优先，不自动入库）；菜单外层排除 X 自身（归入自身 Key 的入口放在 `Another paper…` 选择器中）。
-- **按打开状态分流安全写回**：插件始终写入源论文 X 自己的 `unizero:canvas`，而非当前偶然激活的其他 Canvas。若 X 的 Canvas 正打开在某个标签页中，插件经 Obsidian Canvas 运行时接口修改节点，完整保留用户的撤销栈与自动保存机制；若未打开，则直接读取并更新磁盘 JSON（原样保留未知字段）。一旦检测到 Canvas 正在加载、读写期间文件发生并发修改，当轮立即放弃留待下一轮重试；若附件尚未同步到本机、打开中的 Canvas 不支持写入或写入出错，则将该论文暂缓 60 秒，期间轮询以 `skip` 参数请 add-on 跳过它的请求，避免积压在队首挡住其他论文的高亮（命令 “Take highlights linked in Zotero now” 会立即重试被暂缓的论文）。
-- **按首行链接认卡片、同段落聚合为单条提及**：目标卡片 Card A 通过 `@unizero/links` 解析卡片第一行是否为指向论文 A 的计入链接（排除 `nocite`）来识别身份，不依赖标题文字匹配；若有多张指向 A 的卡片，优先选用准备区 Group 内的卡片，否则取阅读顺序第一张（即便用户已将 Card A 拖出准备区整理到别处，后续高亮仍会准确追加到这张卡片上）。若卡片已有相同 `annotationKey` 的 PDF 链接则跳过写入并直接 `ack`。新增高亮紧接在首行链接所在段落末尾换行追加（段内不留空行，并对评论里可能开启新 Markdown 块的行首符号做反斜杠转义），使整张卡片按照 §2 规则自然成为**一条携带多个 PDF 页码锚点的 `X → A` 提及**；若用户已在首段下方手动插入了列表等其他块结构，则改为在卡片末尾另起新段落追加，不强行破坏用户排版。
-- **准备区布局只增不减**：准备区优先定位含论文卡片最多的既有 Group（含 Card X 者优先，其次标签为 `"Linked papers"` 的 Group），均没有时在画布现有内容最右侧新建 `"Linked papers"` Group。新卡片在 Group 内纵向排列（Card X 置顶，其余追加在底部）；当追加内容使卡片变高或插入新卡片时，仅将同一容器下方且横向范围重叠的节点向下推开并同步拉高 Group，拉高后再推开 Group 正下方的外部节点（以免因位置重叠把外部卡片误吞进 Group），绝不缩小已有卡片或重排用户在别处布置好的节点。
+1. 补全列表先列本地文库匹配（不变）。
+2. 当前文件是某篇论文 X 的 Raw / Canvas 时，插件读取 X 已缓存的 References（`GET /relations?kind=references`，不带 `fetch=1`，只读缓存、不触发任何数据源请求；缓存未加载则不列），把**不在文库中**、且标题 / 作者 / 年份能覆盖查询每个词（按词首匹配，忽略大小写与重音）的条目按 X 的参考文献顺序列出，最多 5 条。同一篇论文的 References 在输入期间复用 60 秒。
+3. 列表末尾固定一行 `Search Google Scholar for "<query>" ↗`。
+4. 选中 References 行打开其网页（DOI 优先，其次条目自带的 http(s) URL、arXiv，都没有时用标题去 Google Scholar 搜索）；选中末行打开 Google Scholar 搜索。两者都只关闭弹窗、保留已输入的查询文本、不写入任何链接，用户保存入库后继续输入即可在库内命中。
 
 ---
 
-## 9. 系统边界与宿主兼容备忘
+## 8. 系统边界与宿主兼容备忘
 
-### 9.1 全局边界与明确不做的功能
+### 8.1 全局边界与明确不做的功能
 
 - **无静默副作用**：渲染视图、扫描链接索引和打开面板的全过程均为只读操作——不修改笔记 frontmatter，不主动访问外部学术数据源，也不唤醒或调用本地转换运行时（链接与文献关系模块完全不触碰运行时 `/api/v1` 接口）。
 - **派生层单向可重建**：Obsidian 的 `link-index-v1.json`、Zotero 的 `vault-mentions.json`、论文链接内存索引与 `UniConnection` 反向索引均属于可随时删除重建的派生层，不反向回写 Zotero 条目字段、References 缓存分片、子笔记或 Paper catalog。
 - **明确不纳入的范围**：不把 Zotero `storage/` 目录直接挂载成 Obsidian Vault；不向 Obsidian 原生反链或全局关系图注入自定义协议节点；不扫描 PDF 内部超链接与 Zotero 富文本子笔记中的普通链接；不支持 `![](unizero://…)` 块嵌入与悬停预览；不为 Vault Canvas 内部单张卡片定义独立的持久 URI。
 
-### 9.2 宿主内部接口与兼容备忘
+### 8.2 宿主内部接口与兼容备忘
 
 以下几处实现受限于 Obsidian 或 Zotero 的底层宿主机制，升级宿主版本或调整相关入口代码时须重点复查：
 
-- **Obsidian 编辑器内部钩子（基于 Obsidian 1.15 源码核对）**：Live Preview 模式下点击 `unizero://` 链接需在 `onEditorClick` 中精确判定并截断默认事件传递，否则 Obsidian 会将该未知协议交由操作系统处理；链式目标补全（选定论文后无缝衔接 `#` 标题或 `^` 块 ID 列表，以及选中在线搜索后原位刷新候选列表）调用了未公开的 `editorSuggest` 内部接口，当内部接口不可用时自动退回需用户继续输入字符后才触发弹窗。
+- **Obsidian 编辑器内部钩子（基于 Obsidian 1.15 源码核对）**：Live Preview 模式下点击 `unizero://` 链接需在 `onEditorClick` 中精确判定并截断默认事件传递，否则 Obsidian 会将该未知协议交由操作系统处理；链式目标补全（选定论文后无缝衔接 `#` 标题或 `^` 块 ID 列表）调用了未公开的 `editorSuggest` 内部接口，当内部接口不可用时自动退回需用户继续输入字符后才触发弹窗。
 - **Zotero 标签页类型命名与会话恢复**：Uniconnection 注册的标签页类型 `unizeroHome` 不能包含连字符 `-`（Zotero 内部按 `-` 切分标签页类型字符串）；同时每个主窗口需成对包装与还原 `Zotero_Tabs.getState`，防止 Zotero 在重启恢复会话时因加载早于插件注册而报错（详见 [ARCHITECTURE.md](ARCHITECTURE.md#host-surface-uniconnection)）。
-- **Zotero 阅读器菜单绘制与异步开窗**：Zotero 11 阅读器的批注右键菜单由内部 HTML 自行渲染，插件传入的原生嵌套 `groups` 子菜单无法正常展开，因此 `readerLinkMenu.ts` 仅在原生菜单中放置单条 `Link to…`，点击后在同位置弹出 add-on 自绘菜单；此外，从菜单回调中打开论文选择器窗口必须推迟到下一个异步微任务/宏任务执行——在菜单命令栈帧内同步打开窗口曾直接触发 Zotero 崩溃。

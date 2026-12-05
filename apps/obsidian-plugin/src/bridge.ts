@@ -105,50 +105,6 @@ export interface BridgeSuggestion {
   year?: string;
 }
 
-/** One `GET /discover` result: a paper found online, perhaps already in the library. */
-export interface BridgeDiscoveredPaper {
-  title: string;
-  authors: string[];
-  year?: string;
-  venue?: string;
-  url?: string;
-  doi?: string;
-  arxiv?: string;
-  semanticScholarPaperId?: string;
-  citationCount?: number;
-  source: "semanticscholar" | "openalex" | "zotero";
-  /** Whether `POST /items` can add it: it carries a DOI, arXiv ID, or S2 ID. */
-  importable: boolean;
-  /** Checked only in the library the request named. */
-  inLibrary: boolean;
-  libraryID?: number;
-  itemKey?: string;
-}
-
-export interface BridgeDiscovery {
-  query: string;
-  kind: "doi" | "arxiv" | "s2" | "text";
-  source?: BridgeDiscoveredPaper["source"];
-  items: BridgeDiscoveredPaper[];
-}
-
-/** Where `POST /items` files a new paper. */
-export interface ImportDestination {
-  libraryID: number;
-  /** A collection of that library; omitted for the library root. */
-  collectionKey?: string;
-  /** Instead of a collection: file it with this item's collections. */
-  besideItemKey?: string;
-}
-
-export interface BridgeImportedPaper {
-  libraryID: number;
-  itemKey: string;
-  title: string;
-  /** False when the library already held the paper and nothing was created. */
-  created: boolean;
-}
-
 export interface BridgePing {
   product: string;
   addonVersion: string;
@@ -231,46 +187,6 @@ export interface VaultMentionSnapshot {
   vaultName: string;
   generatedAt: number;
   mentions: VaultMentionEntry[];
-}
-
-/** A paper as a staged highlight names it, with what a Card label needs. */
-export interface BridgeStagedPaper {
-  libraryID: number;
-  itemKey: string;
-  title: string;
-  authors: string[];
-  year?: string;
-}
-
-/**
- * One highlight of paper `source` (X) that the user linked to paper `target` (A) in
- * Zotero's reader, waiting to be written into Card A of X's Canvas.
- */
-export interface BridgeStagedHighlight {
-  /** Stable per source, target, and annotation; confirmed through `ackCanvasStaging`. */
-  id: string;
-  createdAt: number;
-  source: BridgeStagedPaper;
-  target: BridgeStagedPaper;
-  annotation: {
-    key: string;
-    attachmentKey: string;
-    text: string;
-    comment?: string;
-    /** Position in the PDF (pageIndex + 1). */
-    page?: number;
-    /** The printed page label Zotero shows. */
-    pageLabel?: string;
-    /** `zotero://open-pdf/…?page=N&annotation=KEY`. */
-    link: string;
-  };
-}
-
-export interface BridgeCanvasStaging {
-  /** Oldest first, at most the requested number. */
-  requests: BridgeStagedHighlight[];
-  /** All requests still waiting, including those not returned. */
-  pending: number;
 }
 
 export interface BridgeCollectionItems {
@@ -470,58 +386,6 @@ export class UnizeroBridge {
    */
   vaultMentions(snapshot: VaultMentionSnapshot): Promise<{ vaultID: string; mentions: number }> {
     return this.request("POST", "vault-mentions", {}, snapshot);
-  }
-
-  /**
-   * Highlights staged in Zotero's reader for papers' Canvases (`canvas-staging`
-   * capability), oldest first. Reading them changes nothing; each stays until it is confirmed.
-   */
-  canvasStaging(limit?: number, skip: readonly string[] = []): Promise<BridgeCanvasStaging> {
-    // `skip` (`libraryID/itemKey`, `canvas-staging-skip` capability) leaves out source papers
-    // whose Canvas cannot be written yet; an add-on without it ignores the parameter.
-    return this.get<BridgeCanvasStaging>("canvas-staging", {
-      limit: limit === undefined ? undefined : String(limit),
-      skip: skip.length ? skip.join(",") : undefined,
-    });
-  }
-
-  /** Confirm staged highlights once they are in their Canvas; Zotero then forgets them. */
-  ackCanvasStaging(ids: string[]): Promise<{ removed: number; pending: number }> {
-    return this.request("POST", "canvas-staging/ack", {}, { ids });
-  }
-
-  /**
-   * Search providers for papers outside the library (`discover` capability).
-   * This is provider traffic, so it is called only for an explicit request,
-   * never per keystroke. With `libraryID`, results say whether it holds them.
-   */
-  discover(query: string, options: { libraryID?: number; limit?: number } = {}): Promise<BridgeDiscovery> {
-    return this.get<BridgeDiscovery>("discover", {
-      q: query,
-      libraryID: options.libraryID === undefined ? undefined : String(options.libraryID),
-      limit: options.limit === undefined ? undefined : String(options.limit),
-    });
-  }
-
-  /**
-   * Add one paper to Zotero by identifier (`import` capability), or get the item
-   * that already holds it. Zotero resolves the metadata itself; only identifiers
-   * and the destination are sent.
-   */
-  importPaper(
-    paper: Pick<BridgeDiscoveredPaper, "doi" | "arxiv" | "semanticScholarPaperId">,
-    destination: ImportDestination,
-    options: { attachments?: boolean } = {},
-  ): Promise<BridgeImportedPaper> {
-    return this.request<BridgeImportedPaper>("POST", "items", {}, {
-      libraryID: destination.libraryID,
-      collectionKey: destination.collectionKey || undefined,
-      besideItemKey: destination.collectionKey ? undefined : destination.besideItemKey || undefined,
-      doi: paper.doi || undefined,
-      arxiv: paper.arxiv || undefined,
-      semanticScholarPaperId: paper.semanticScholarPaperId || undefined,
-      attachments: options.attachments,
-    });
   }
 
   /**

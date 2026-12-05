@@ -94,22 +94,21 @@ Invariants:
 
 - **Mostly read-only and non-destructive.** GET endpoints never mutate Zotero or the
   catalog. POST endpoints act only on a paper's own conversion or Raw/Canvas attachments
-  without erasing files, with three scoped exceptions: `POST /vault-mentions` replaces a
-  Vault's derived mention snapshot; `POST /items` adds a new item by identifier (metadata
-  resolved by the add-on, never edits/deletes); `POST /canvas-staging/ack` removes written
-  requests from the staging queue.
+  without erasing files, with one scoped exception: `POST /vault-mentions` replaces a
+  Vault's derived mention snapshot. No endpoint creates a regular (bibliographic) item.
 - **Capability-announced evolution.** Compatible additions are advertised in `GET /ping`
   `capabilities` (`templates`, `canvas`, `trash`, `restore-raw`, `subcollections`,
   `artifacts`, `markdown-attachments`, `link-sources`, `link-targets`, `excerpts`,
-  `vault-mentions`, `discover`, `import`, `canvas-staging`, `canvas-staging-skip`) without bumping
-  `BRIDGE_API_VERSION`.
+  `vault-mentions`) without bumping `BRIDGE_API_VERSION`. A removed endpoint drops its
+  capability the same way; clients check it (or treat 404 as absent) rather than the
+  version. `discover`, `import`, `canvas-staging`, and `canvas-staging-skip` were removed
+  this way.
 - **Add-on owns attachment rules.** Consumers discover PDFs, `unizero:<kind>` artifacts,
   and linkable Markdown/Canvas files through the bridge—never by walking Zotero storage.
   Raw and ordinary Markdown/Canvas attachments are linkable; Raw Backup and generated
   exports are not.
 - **No unbidden network or process startup.** `GET /relations` serves cache (`loaded: false`
-  on miss) unless `fetch=1` is passed; `GET /discover` and `POST /items` hit providers only
-  when called; `GET /templates` reports `available: false` if the runtime is stopped.
+  on miss) unless `fetch=1` is passed; `GET /templates` reports `available: false` if the runtime is stopped.
 - **Durable identity.** Persisted links use `libraryID` + `itemKey`. Citekeys are aliases;
   ambiguity is reported, never resolved silently.
 
@@ -126,11 +125,7 @@ Invariants:
 | `POST /convert` | Starts conversion with default or named template; replaces missing-file Raw via trash |
 | `POST /canvas` | Returns `unizero:canvas`, creating an empty `.canvas` if absent (no file body) |
 | `POST /trash`, `POST /restore-raw` | Moves `raw\|canvas` to Zotero trash; restores Raw from Raw Backup |
-| `GET /discover` | Online search (`q`, `limit` ≤ 20) by identifier or Semantic Scholar / OpenAlex; 502 if all fail |
-| `POST /items` | Adds item by identifier (`doi`/`arxiv`/`semanticScholarPaperId`) or returns existing duplicate (200/201; read-only library → 403; serialized per library) |
 | `POST /vault-mentions` | Replaces one Vault's derived paper-link snapshot (`vaultID`, `vaultName`, `mentions`); malformed → 400 |
-| `GET /canvas-staging` | Reads oldest-first staged reader highlights (`limit` ≤ 200; `skip` = `libraryID/itemKey,…` leaves out source papers the plugin cannot write yet) and the total `pending` count; read-only ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)) |
-| `POST /canvas-staging/ack` | Removes written request `ids` (≤ 500) from the staging queue; touches no Zotero item |
 
 The Obsidian plugin keeps its own rebuildable document-link index (Vault events + opt-in
 `/link-sources` scans) using logical `vaultID` + UID, and pushes changed Vault paper links
@@ -194,7 +189,6 @@ provider matching and library resolution.
 | Provider responses | Per-item cache shards under the add-on data directory |
 | Reverse-reference index and coupling | Derived in memory from reference shards and excerpt notes |
 | Paper links in Vault notes, for Uniconnection | Obsidian plugin's Vault index; Zotero keeps the last snapshot per Vault in `<dataDir>/unizero/vault-mentions.json` (derived cache) |
-| Highlights linked to a paper in the reader, until Obsidian writes them into the Canvas | `<dataDir>/unizero/canvas-staging.json` (the user's choices, removed only by the plugin's `POST /canvas-staging/ack`; an unreadable file is set aside as `canvas-staging.json.unreadable-<time>`, never overwritten) |
 | Stable external/library paper records | Paper catalog (`<dataDir>/unizero/literature/`, currently write-only) |
 | Conversion templates, jobs, and work files | Paper runtime and runtime home |
 | Published vault Markdown and `uid` frontmatter | User-selected filesystem destination (runtime supplies default `uid`) |
@@ -220,11 +214,5 @@ Exact add-on paths: [Stored state](../apps/zotero-addon/README.md#stored-state).
   Read-only on render; only explicit **Convert** and **+ Canvas** clicks write to Zotero.
   Replaces the retired provider References/Citations section
   ([UNICONNECTION.md §4.1](UNICONNECTION.md#41-zotero-uniconnection-标签页)).
-- **Reader highlight linking** (`src/ui/readerLinkMenu.ts`): registers one **Link to…**
-  entry on `createAnnotationContextMenu` (unregistered on shutdown). Performs no lookup on
-  right-click; on selection, matches in-text citations against a lazy per-paper memory
-  table (`src/zotero/citationCandidates.ts`) and queues chosen highlights into
-  `canvas-staging.json` (creating an empty Canvas if needed) for Obsidian to write
-  ([UNICONNECTION.md §8](UNICONNECTION.md#8-高亮暂存到-canvas)).
 
 UI behavior and design constraints: [UNICONNECTION.md §4](UNICONNECTION.md#4-界面与宿主边界).

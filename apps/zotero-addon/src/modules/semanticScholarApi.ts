@@ -98,27 +98,6 @@ export async function searchSemanticScholarPapers(
   return Array.isArray(response?.data) ? response.data : [];
 }
 
-/**
- * The relevance search with failures thrown, so a caller can tell "S2 is
- * throttled or unreachable" from "S2 found nothing" and try another provider.
- */
-export async function searchSemanticScholarPapersStrict(
-  query: string,
-  limit: number,
-  fields: readonly string[] = DEFAULT_FIELDS,
-): Promise<SemanticScholarPaper[]> {
-  const text = String(query || "").trim();
-  if (!text) { return []; }
-  const safeLimit = Math.max(1, Math.min(20, Math.trunc(limit) || 5));
-  const response = await getSemanticScholarJSONStrict(
-    `https://api.semanticscholar.org/graph/v1/paper/search?` +
-      `query=${encodeURIComponent(text)}&limit=${safeLimit}` +
-      fieldsQuery(fields).replace(/^\?/, "&"),
-    "semanticscholar-discover",
-  );
-  return Array.isArray(response?.data) ? response.data : [];
-}
-
 /** Resolve a DOI to a Semantic Scholar SHA paperId. */
 export async function resolveSemanticScholarPaperByDOI(
   rawDOI: string,
