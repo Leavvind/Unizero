@@ -94,6 +94,21 @@ describe("paper-link index", () => {
     expect(index.references({ libraryID: 1, itemKey: "AKEY0001" })[0].mentions).toHaveLength(2);
   });
 
+  it("moves its revision only when mentions or failures change", () => {
+    const index = built();
+    const canvas = note("AKEY0001", "CANA0001", "canvas");
+    let revision = index.revision;
+    index.retain(new Set([sourceKey(canvas), sourceKey(note("AKEY0001", "RAWA0001", "raw")), sourceKey(note("DKEY0001", "RAWD0001", "raw"))]));
+    expect(index.revision).toBe(revision);
+    index.fail(canvas, "Unexpected end of JSON input");
+    expect(index.revision).toBeGreaterThan(revision);
+    revision = index.revision;
+    index.fail(canvas, "Unexpected end of JSON input");
+    expect(index.revision).toBe(revision);
+    index.retain(new Set([sourceKey(canvas)]));
+    expect(index.revision).toBeGreaterThan(revision);
+  });
+
   it("keeps library scope in identity", () => {
     const index = new PaperLinkIndex();
     index.put(note("AKEY0001", "RAWA0001", "raw", 2), "f", scanDocumentLinks("[B](unizero://paper/1/BKEY0001) [A](unizero://paper/1/AKEY0001)"));

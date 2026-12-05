@@ -6,6 +6,10 @@
  *
  * Numeric styles (`[12]`) are not recognised: their numbers only mean something
  * against the paper's own reference list.
+ *
+ * Some PDFs (older Journal of Finance typesetting among them) store `(` and `)` in their
+ * text layer as `~` and `!`, so a highlight reads `Barberis et al. ~1998!`; such a pair
+ * around a year is read as parentheses.
  */
 
 export interface InTextCitation {
@@ -51,6 +55,13 @@ const NARRATIVE = new RegExp(String.raw`(${AUTHORS})(?:['’]s)?\s*\(\s*(${YEARS
 const PARENTHETICAL_PART = new RegExp(String.raw`(${AUTHORS})\s*,?\s+(${YEARS})`, "u");
 const PARENTHESES = /\(([^()]*)\)/g;
 const YEAR_TOKEN = new RegExp(YEAR, "g");
+/** `~1998!`, `~see Barberis, 1998; Daniel, 1998!`: a `~…!` pair holding a year, on one line. */
+const TILDE_PARENTHESES = new RegExp(String.raw`~([^~!()\n]{0,200}?\b${YEAR}\b[^~!()\n]{0,200}?)!`, "gu");
+
+/** Parentheses a PDF's text layer stored as `~…!`, put back; the text keeps its length. */
+function restoreParentheses(text: string): string {
+  return text.includes("~") ? text.replace(TILDE_PARENTHESES, "($1)") : text;
+}
 
 /**
  * Capitalised words that start sentences or name document parts, never lead authors:
@@ -116,7 +127,7 @@ export function citationKey(citation: InTextCitation): string {
 /** The citations in `text`, in order of first appearance, each once. */
 export function detectCitations(text: string): InTextCitation[] {
   const found: { at: number; citation: InTextCitation }[] = [];
-  const flat = text.replace(/\s+/g, " ");
+  const flat = restoreParentheses(text).replace(/\s+/g, " ");
   for (const match of flat.matchAll(NARRATIVE)) {
     for (const citation of citationsFrom(match[1], match[2])) { found.push({ at: match.index ?? 0, citation }); }
   }

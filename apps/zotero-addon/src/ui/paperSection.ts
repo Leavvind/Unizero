@@ -74,6 +74,8 @@ interface SectionState {
   /** The notice is a failed file read, cleared once a later read succeeds. */
   loadFailed?: boolean;
   summary?: (text: string) => void;
+  /** What the last draw showed (see `drawnKey`): a load that changes none of it skips the redraw. */
+  drawn?: string;
 }
 
 export interface PaperSectionDeps {
@@ -105,7 +107,7 @@ function message(error: unknown): string {
 export class PaperSection {
   private paneID?: string;
   private readonly states = new Map<HTMLElement, SectionState>();
-  /** Each main window, with the focus listener that marks the files as possibly changed. */
+  /** Each main window, with the activate listener that marks the files as possibly changed. */
   private readonly windows = new Map<Window, (event: Event) => void>();
   /** Documents holding the section's stylesheet: every one the section draws in. */
   private readonly styled = new Set<Document>();
@@ -118,25 +120,25 @@ export class PaperSection {
   public constructor(private readonly deps: PaperSectionDeps) {}
 
   /**
-   * Per main window: the focus listener and the stylesheet. The section itself is
+   * Per main window: the activate listener and the stylesheet. The section itself is
    * registered once for all windows, so it can draw in a window before (or without)
    * this running there; `draw` styles its own document too.
    */
   public register(win: Window): void {
     if (!this.windows.has(win)) {
-      const onFocus = (event: Event) => {
-        if (event.target === win || event.target === win.document) { this.filesMayHaveChanged(); }
-      };
-      win.addEventListener("focus", onFocus);
-      this.windows.set(win, onFocus);
+      // `activate`, not `focus`: only switching back from another app (Obsidian) can mean
+      // edited files; focus moving between the reader and the item pane cannot.
+      const onActivate = () => { this.filesMayHaveChanged(); };
+      win.addEventListener("activate", onActivate);
+      this.windows.set(win, onActivate);
     }
     this.addStyle(win.document);
     this.registerSection();
   }
 
   public unregister(win: Window): void {
-    const onFocus = this.windows.get(win);
-    if (onFocus) { win.removeEventListener("focus", onFocus); }
+    const onActivate = this.windows.get(win);
+    if (onActivate) { win.removeEventListener("activate", onActivate); }
     this.windows.delete(win);
     this.removeStyle(win.document);
     for (const body of [...this.states.keys()]) {
@@ -256,7 +258,14 @@ export class PaperSection {
       }
     }
     if (this.states.get(body) !== state || generation !== state.generation) { return; }
+    // Unchanged files leave the section as it is: a rebuild would flash and reset its scroll.
+    if (!force && state.drawn === this.drawnKey(state)) { return; }
     this.draw(body);
+  }
+
+  /** Everything a draw depends on besides the item and local toggles. */
+  private drawnKey(state: SectionState): string {
+    return `${paperLinks.index.revision}|${this.loaded}|${state.notice ?? ""}`;
   }
 
   /** The files may have changed outside Zotero: the next load checks them, starting with the shown sections. */
@@ -301,6 +310,7 @@ export class PaperSection {
       this.list(body, state, "backward", backward),
     );
     body.replaceChildren(root);
+    state.drawn = this.drawnKey(state);
     state.summary?.(sectionSummary(forward.length, backward.length));
   }
 

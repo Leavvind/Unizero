@@ -120,6 +120,17 @@ export class PaperLinkIndex {
   private readonly records = new Map<string, SourceRecord>();
   /** Mentions by citing and by cited paper, built on first query after a change. */
   private grouped?: { citing: Map<string, PaperMention[]>; cited: Map<string, PaperMention[]> };
+  private changes = 0;
+
+  /** Grows whenever a mention or failure changes, so a view can tell an unchanged index from a changed one. */
+  public get revision(): number {
+    return this.changes;
+  }
+
+  private changed(): void {
+    this.changes += 1;
+    this.grouped = undefined;
+  }
 
   /** The fingerprint the source was last read at; undefined before its first good read. */
   public fingerprint(source: { libraryID: number; attachmentKey: string }): string | undefined {
@@ -133,7 +144,7 @@ export class PaperLinkIndex {
       mentions: mentionsOf(source, links, time),
       keys: keyPassagesOf(source, links, time),
     });
-    this.grouped = undefined;
+    this.changed();
   }
 
   /**
@@ -142,6 +153,7 @@ export class PaperLinkIndex {
    */
   public fail(source: PaperNote, error: string): void {
     const known = this.records.get(sourceKey(source));
+    if (known && known.error === error) { return; }
     this.records.set(sourceKey(source), {
       source,
       mentions: known?.mentions || [],
@@ -149,19 +161,19 @@ export class PaperLinkIndex {
       time: known?.time,
       error,
     });
-    this.grouped = undefined;
+    this.changed();
   }
 
   /** Forget every source not in `keys` (deleted, retagged, or its file gone). */
   public retain(keys: ReadonlySet<string>): void {
     for (const key of [...this.records.keys()]) {
-      if (!keys.has(key) && this.records.delete(key)) { this.grouped = undefined; }
+      if (!keys.has(key) && this.records.delete(key)) { this.changed(); }
     }
   }
 
   public clear(): void {
     this.records.clear();
-    this.grouped = undefined;
+    this.changed();
   }
 
   public get size(): number {

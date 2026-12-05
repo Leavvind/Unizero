@@ -39,6 +39,15 @@ describe("detectCitations", () => {
     expect(labels("Fama and French (1993, 2015a) argue")).toEqual(["Fama & French (1993)", "Fama & French (2015a)"]);
   });
 
+  it("reads parentheses a PDF's text layer stored as ~…!", () => {
+    expect(labels("we pursue the same goal as Barberis et al. ~1998! and Daniel et al. ~1998!,"))
+      .toEqual(["Barberis et al. (1998)", "Daniel et al. (1998)"]);
+    expect(labels("Both Barberis, Shleifer, and Vishny ~1998! and Daniel, Hirshleifer, and Subrahmanyam ~1998! assume"))
+      .toEqual(["Barberis et al. (1998)", "Daniel et al. (1998)"]);
+    expect(labels("as documented ~see Bernard and Thomas, 1989; Lee and So, 2015!.")).toEqual(["Bernard & Thomas (1989)", "Lee & So (2015)"]);
+    expect(labels("about ~3 percent! and Cohen ~ 2012 Wow!")).toEqual([]);
+  });
+
   it("takes three named authors as et al., and keeps lowercase and capitalised particles", () => {
     const [citation] = detectCitations("Hong, Lim, and Stein (2000) show");
     expect(citation).toMatchObject({ first: "Hong", etAl: true, year: "2000" });
